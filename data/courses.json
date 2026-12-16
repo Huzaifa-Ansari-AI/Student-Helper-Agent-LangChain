@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "courses": [
+    {
+      "id": "python",
+      "course_name": "Python",
+      "aliases": ["py", "python programming"],
+      "days": ["Monday", "Wednesday"],
+      "time": "7–9 PM",
+      "location": null,
+      "notes": "Baseline schedule: Monday and Wednesday, 7–9 PM."
+    },
+    {
+      "id": "langchain",
+      "course_name": "LangChain",
+      "aliases": ["lang chain", "lc"],
+      "days": ["Saturday"],
+      "time": "3–6 PM",
+      "location": null,
+      "notes": "Baseline schedule: Saturday, 3–6 PM."
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "terms": [
+    {
+      "id": "agent",
+      "term": "Agent",
+      "aliases": ["ai agent", "agentic ai"],
+      "definition": "An LLM-based system that can use tools to complete tasks.",
+      "category": "AI",
+      "example": null,
+      "related_terms": ["tool", "llm"]
+    },
+    {
+      "id": "tool",
+      "term": "Tool",
+      "aliases": ["function"],
+      "definition": "A function an AI model can call to perform a task.",
+      "category": "AI",
+      "example": null,
+      "related_terms": ["agent", "llm"]
+    },
+    {
+      "id": "llm",
+      "term": "LLM",
+      "aliases": ["large language model"],
+      "definition": "A Large Language Model trained to understand and generate text.",
+      "category": "AI",
+      "example": null,
+      "related_terms": ["agent", "tool"]
+    }
+  ]
+}
