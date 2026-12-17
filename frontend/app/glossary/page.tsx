@@ -1,10 +1,5 @@
-import { PagePlaceholder } from "@/components/layout/page-placeholder";
+import { GlossaryPageClient } from "@/components/glossary/glossary-page";
 
 export default function GlossaryPage() {
-  return (
-    <PagePlaceholder
-      title="Glossary"
-      description="Searchable term explanations will be implemented in FE-009."
-    />
-  );
+  return <GlossaryPageClient />;
 }
