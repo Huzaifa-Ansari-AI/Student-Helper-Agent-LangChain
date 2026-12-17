@@ -86,6 +86,7 @@ def test_health_endpoint(api_client: tuple[TestClient, ConversationService, Stub
 
     assert response.status_code == 200
     assert response.json() == {"status": "ok", "service": "student-helper-agent"}
+    assert response.headers.get("X-Request-ID")
 
 
 def test_session_crud_endpoints(
@@ -230,6 +231,130 @@ def test_chat_not_found_and_runtime_error_are_safe(
     ]
 
 
+def test_chat_regenerate_replaces_last_assistant_in_place(
+    api_client: tuple[TestClient, ConversationService, StubAgent],
+) -> None:
+    client, conversation, stub = api_client
+    session = client.post(f"{API_PREFIX}/sessions", json={"title": "Regenerate"}).json()
+
+    client.post(
+        f"{API_PREFIX}/chat",
+        json={"session_id": session["id"], "message": "first question"},
+    )
+    stub.answer = "Second answer."
+    client.post(
+        f"{API_PREFIX}/chat",
+        json={"session_id": session["id"], "message": "second question"},
+    )
+    before = conversation.get_messages(session["id"])
+    assert [message.content for message in before] == [
+        "first question",
+        "Schedule found.",
+        "second question",
+        "Second answer.",
+    ]
+
+    stub.answer = "Regenerated answer."
+    response = client.post(
+        f"{API_PREFIX}/chat/regenerate", json={"session_id": session["id"]}
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["session_id"] == session["id"]
+    assert payload["message"]["role"] == "assistant"
+    assert payload["message"]["content"] == "Regenerated answer."
+    assert [event["event_type"] for event in payload["tool_events"]] == [
+        "tool_start",
+        "tool_end",
+    ]
+
+    after = conversation.get_messages(session["id"])
+    assert [message.id for message in after] == [message.id for message in before]
+    assert [message.content for message in after] == [
+        "first question",
+        "Schedule found.",
+        "second question",
+        "Regenerated answer.",
+    ]
+    assert payload["message"]["id"] == before[-1].id
+
+
+def test_chat_regenerate_replaces_explicit_target_and_keeps_later_turns(
+    api_client: tuple[TestClient, ConversationService, StubAgent],
+) -> None:
+    client, conversation, stub = api_client
+    session = client.post(f"{API_PREFIX}/sessions", json={"title": "Targeted"}).json()
+
+    first = client.post(
+        f"{API_PREFIX}/chat",
+        json={"session_id": session["id"], "message": "first question"},
+    ).json()
+    stub.answer = "Second answer."
+    client.post(
+        f"{API_PREFIX}/chat",
+        json={"session_id": session["id"], "message": "second question"},
+    )
+
+    stub.answer = "Replacement for first."
+    response = client.post(
+        f"{API_PREFIX}/chat/regenerate",
+        json={
+            "session_id": session["id"],
+            "message_id": first["message"]["id"],
+        },
+    )
+
+    assert response.status_code == 200
+    after = conversation.get_messages(session["id"])
+    assert len(after) == 4
+    assert after[1].content == "Replacement for first."
+    assert after[3].content == "Second answer."
+    assert response.json()["message"]["id"] == first["message"]["id"]
+
+
+def test_chat_regenerate_validation_and_error_are_safe(
+    api_client: tuple[TestClient, ConversationService, StubAgent],
+) -> None:
+    client, conversation, stub = api_client
+    session = client.post(f"{API_PREFIX}/sessions", json={"title": "Regen errors"}).json()
+    client.post(
+        f"{API_PREFIX}/chat",
+        json={"session_id": session["id"], "message": "hello"},
+    )
+    original_id = conversation.get_messages(session["id"])[0].id
+
+    missing = client.post(f"{API_PREFIX}/chat/regenerate", json={"session_id": "missing"})
+    assert missing.status_code == 404
+    assert missing.json()["error"]["code"] == "NOT_FOUND"
+
+    unknown_message = client.post(
+        f"{API_PREFIX}/chat/regenerate",
+        json={"session_id": session["id"], "message_id": "unknown-message"},
+    )
+    assert unknown_message.status_code == 404
+
+    wrong_role = client.post(
+        f"{API_PREFIX}/chat/regenerate",
+        json={"session_id": session["id"], "message_id": original_id},
+    )
+    assert wrong_role.status_code == 404
+
+    stub.error = RuntimeError(f"provider leaked {SECRET_MARKER}")
+    failed = client.post(
+        f"{API_PREFIX}/chat/regenerate", json={"session_id": session["id"]}
+    )
+    assert failed.status_code == 500
+    body = failed.json()["error"]
+    assert body["code"] == "PROVIDER_ERROR"
+    assert SECRET_MARKER not in str(body)
+    assert "traceback" not in str(body).lower()
+    assert [message.content for message in conversation.get_messages(session["id"])] == [
+        "hello",
+        "Schedule found.",
+    ]
+
+
 def test_cors_is_limited_to_configured_origin(
     api_client: tuple[TestClient, ConversationService, StubAgent],
 ) -> None:
@@ -312,6 +437,38 @@ def test_chat_stream_emits_ordered_events_and_persists_turn(
         "When is Python class?",
         "Schedule found.",
     ]
+
+
+def test_chat_stream_tool_events_omit_prompts_and_internal_state(
+    api_client: tuple[TestClient, ConversationService, StubAgent],
+) -> None:
+    client, _, _ = api_client
+    marker = "sensitive-user-phrase-2026"
+
+    with client.stream(
+        "POST",
+        f"{API_PREFIX}/chat/stream",
+        json={"message": f"When is Python class? {marker}"},
+    ) as response:
+        assert response.status_code == 200
+        events = _parse_sse(response)
+
+    tool_events = [event for event in events if event["event"].startswith("tool_")]
+    assert tool_events
+    safe_keys = {
+        "type",
+        "event_type",
+        "name",
+        "status",
+        "run_id",
+        "latency_ms",
+        "error_code",
+    }
+    for event in tool_events:
+        assert set(event["data"]) <= safe_keys
+        assert marker not in str(event["data"])
+        assert "prompt" not in str(event["data"]).lower()
+        assert "messages" not in event["data"]
 
 
 def test_chat_stream_invalid_input_fails_before_stream_starts(

@@ -289,6 +289,48 @@ class ChatMessageRepository:
             ).fetchone()
         return self._from_row(row) if row is not None else None
 
+    def update_content(
+        self,
+        message_id: object,
+        content: object,
+        metadata: object = None,
+    ) -> ChatMessage | None:
+        """Replace a message's content in place, preserving its id and timestamp."""
+        if not isinstance(message_id, str) or not message_id.strip():
+            return None
+        clean_content = _clean_content(content)
+        if clean_content is None:
+            return None
+        identifier = message_id.strip()
+        encoded_metadata = _encode_metadata(metadata if metadata is not None else {})
+        with self._database.connection() as connection:
+            with connection:
+                row = connection.execute(
+                    "SELECT session_id FROM chat_messages WHERE id = ?", (identifier,)
+                ).fetchone()
+                if row is None:
+                    return None
+                session_id = row["session_id"]
+                cursor = connection.execute(
+                    """
+                    UPDATE chat_messages
+                    SET content = ?, metadata = ?
+                    WHERE id = ?
+                    """,
+                    (clean_content, encoded_metadata, identifier),
+                )
+                if cursor.rowcount == 0:
+                    return None
+                connection.execute(
+                    """
+                    UPDATE chat_sessions
+                    SET updated_at = ?, last_message_preview = ?
+                    WHERE id = ?
+                    """,
+                    (_timestamp(), _preview(clean_content), session_id),
+                )
+        return self.get(identifier)
+
     def list_for_session(
         self,
         session_id: object,

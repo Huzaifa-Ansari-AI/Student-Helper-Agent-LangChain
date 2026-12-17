@@ -14,12 +14,13 @@ from agent.errors import normalize_error_code
 from agent.events import TOOL_END, TOOL_ERROR, TOOL_START
 from agent.guardrails import validate_user_input
 from config.logging import get_logger
-from domain import ChatSession
+from domain import ChatMessage, ChatRole, ChatSession
 from persistence.chat_repositories import ChatRepositoryError, validate_session_id
 
 from ..deps import ConversationDep, RuntimeDep
 from ..errors import ApiError, error_response
 from ..schemas import (
+    ChatRegenerateRequest,
     ChatRequest,
     ChatResponse,
     ChatMessageResponse,
@@ -90,6 +91,7 @@ def _persist_and_build_response(
     session_id: str,
     user_input: str,
     result: Any,
+    request_id: str | None = None,
 ) -> ChatResponse:
     metadata = {"error_code": result.error_code} if result.error_code else {}
     turns = conversation.record_turn(session_id, user_input, result.message, metadata)
@@ -100,6 +102,7 @@ def _persist_and_build_response(
         "chat_turn",
         extra={
             "extra_fields": {
+                "request_id": request_id,
                 "session_id": session_id,
                 "success": result.success,
                 "error_code": result.error_code,
@@ -126,6 +129,98 @@ def _sse(event_type: str, payload: dict[str, Any]) -> str:
     return f"event: {event_type}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
 
+def _resolve_regenerate_target(
+    messages: list[ChatMessage],
+    requested_id: str | None,
+) -> tuple[ChatMessage, ChatMessage]:
+    """Return the assistant target and the user prompt that preceded it."""
+    target_index: int | None = None
+    if requested_id is not None:
+        for index, message in enumerate(messages):
+            if message.id == requested_id:
+                target_index = index
+                break
+        if target_index is None or messages[target_index].role != ChatRole.ASSISTANT:
+            raise ApiError(404, "NOT_FOUND", "Assistant message not found.")
+    else:
+        for index in range(len(messages) - 1, -1, -1):
+            if messages[index].role == ChatRole.ASSISTANT:
+                target_index = index
+                break
+        if target_index is None:
+            raise ApiError(404, "NOT_FOUND", "No assistant message to regenerate.")
+
+    prompt = next(
+        (
+            message
+            for message in reversed(messages[:target_index])
+            if message.role == ChatRole.USER
+        ),
+        None,
+    )
+    if prompt is None:
+        raise ApiError(400, "VALIDATION_ERROR", "No user message to regenerate from.")
+    return messages[target_index], prompt
+
+
+@router.post("/chat/regenerate", response_model=ChatResponse, responses=_ERROR_RESPONSES)
+def regenerate_chat(
+    payload: ChatRegenerateRequest,
+    request: Request,
+    conversation: ConversationDep,
+    runtime: RuntimeDep,
+) -> ChatResponse:
+    """Regenerate an assistant message in place from its preceding user prompt."""
+    try:
+        session_id = validate_session_id(payload.session_id)
+    except ChatRepositoryError as error:
+        raise ApiError(400, "VALIDATION_ERROR", "Session id is invalid.") from error
+
+    session = conversation.get_session(session_id)
+    if session is None:
+        raise ApiError(404, "NOT_FOUND", "Session not found.")
+
+    target, prompt = _resolve_regenerate_target(
+        list(conversation.get_messages(session.id)), payload.message_id
+    )
+
+    guardrail = validate_user_input(prompt.content)
+    if not guardrail.allowed:
+        raise ApiError(400, "VALIDATION_ERROR", guardrail.message)
+
+    result = runtime.invoke(
+        guardrail.input_text, {"configurable": {"thread_id": session.id}}
+    )
+    if not result.success:
+        raise ApiError(
+            500,
+            normalize_error_code(result.error_code, "UNEXPECTED_ERROR"),
+            result.message,
+        )
+
+    metadata = {"error_code": result.error_code} if result.error_code else {}
+    updated = conversation.replace_message(target.id, result.message, metadata)
+    if updated is None:
+        raise ApiError(500, "INTERNAL_ERROR", "Something went wrong. Please try again.")
+
+    logger.info(
+        "chat_regenerate",
+        extra={
+            "extra_fields": {
+                "request_id": getattr(request.state, "request_id", None),
+                "session_id": session.id,
+                "message_id": target.id,
+                "latency_ms": result.latency_ms,
+            }
+        },
+    )
+    return ChatResponse(
+        session_id=session.id,
+        message=ChatMessageResponse.model_validate(updated),
+        tool_events=_tool_event_responses(result),
+    )
+
+
 def _stream_error_payload(code: str, message: str) -> dict[str, Any]:
     return StreamErrorEvent(
         error={"code": code, "message": message, "details": []}
@@ -135,6 +230,7 @@ def _stream_error_payload(code: str, message: str) -> dict[str, Any]:
 @router.post("/chat", response_model=ChatResponse, responses=_ERROR_RESPONSES)
 def chat(
     payload: ChatRequest,
+    request: Request,
     conversation: ConversationDep,
     runtime: RuntimeDep,
 ) -> ChatResponse:
@@ -147,6 +243,7 @@ def chat(
         session_id=session.id,
         user_input=user_input,
         result=result,
+        request_id=getattr(request.state, "request_id", None),
     )
 
 
@@ -240,6 +337,7 @@ def chat_stream(
             "chat_stream_turn",
             extra={
                 "extra_fields": {
+                    "request_id": getattr(request.state, "request_id", None),
                     "session_id": session.id,
                     "success": result.success,
                     "error_code": result.error_code,

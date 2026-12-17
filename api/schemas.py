@@ -71,6 +71,13 @@ class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=MAX_CHAT_MESSAGE_LENGTH)
 
 
+class ChatRegenerateRequest(BaseModel):
+    """Regenerate an assistant message in place within an existing session."""
+
+    session_id: str = Field(min_length=1, max_length=128)
+    message_id: str | None = Field(default=None, min_length=1, max_length=128)
+
+
 class ChatResponse(BaseModel):
     """Assistant reply, session context, and safe tool events."""
 

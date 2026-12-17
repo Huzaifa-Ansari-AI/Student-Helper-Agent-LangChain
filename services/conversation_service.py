@@ -64,6 +64,19 @@ class ConversationService:
         """Load the complete persisted history for one session."""
         return self.messages.list_for_session(session_id)
 
+    def get_message(self, message_id: object) -> ChatMessage | None:
+        """Load one persisted message by id."""
+        return self.messages.get(message_id)
+
+    def replace_message(
+        self,
+        message_id: object,
+        content: object,
+        metadata: object = None,
+    ) -> ChatMessage | None:
+        """Replace one persisted message's content without duplicating history."""
+        return self.messages.update_content(message_id, content, metadata)
+
     def get_recent_messages(self, session_id: object) -> tuple[ChatMessage, ...]:
         """Load the most recent messages allowed by the context cap."""
         recent = self.messages.list_for_session(

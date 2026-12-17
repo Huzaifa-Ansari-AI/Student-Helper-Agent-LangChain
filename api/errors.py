@@ -86,11 +86,13 @@ def install_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
+        request_id = getattr(getattr(request, "state", None), "request_id", None)
         log_exception(
             get_logger("student_helper.api.errors"),
             "unhandled api error",
             exc,
             path=request.url.path,
             method=request.method,
+            request_id=request_id,
         )
         return error_response(500, INTERNAL_ERROR_CODE, INTERNAL_ERROR_MESSAGE)

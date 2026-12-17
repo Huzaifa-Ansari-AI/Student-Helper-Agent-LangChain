@@ -112,7 +112,7 @@ def test_invalid_study_plan_output_emits_validation_tool_error() -> None:
 
 def test_model_events_include_latency_without_prompts() -> None:
     events: list[AgentEvent] = []
-    collector = AgentEventCollector(events.append, clock=StepClock(step=0.5))
+    collector = AgentEventCollector(events.append, clock=StepClock(step=0.5), session_id="session-123")
     run_id = uuid4()
 
     collector.on_llm_start({"name": "test-model"}, ["SENSITIVE PROMPT"], run_id=run_id)
@@ -120,4 +120,26 @@ def test_model_events_include_latency_without_prompts() -> None:
 
     assert [event.event_type for event in events] == [MODEL_START, MODEL_END]
     assert events[1].latency_ms == 500.0
+    assert events[1].session_id == "session-123"
+    payload = events[1].to_dict()
+    assert payload["session_id"] == "session-123"
+    assert "token_usage" not in payload
     assert all("SENSITIVE PROMPT" not in str(event.to_dict()) for event in events)
+
+
+def test_model_event_captures_safe_token_usage_metadata() -> None:
+    events: list[AgentEvent] = []
+    collector = AgentEventCollector(events.append, clock=StepClock(step=0.5), session_id="session-123")
+    run_id = uuid4()
+    response = type(
+        "FakeResponse",
+        (),
+        {"llm_output": {"token_usage": {"input_tokens": 12, "output_tokens": 3, "total_tokens": 15, "prompt": "SECRET"}}},
+    )()
+
+    collector.on_llm_start({"name": "test-model"}, [], run_id=run_id)
+    collector.on_llm_end(response, run_id=run_id)
+
+    payload = events[-1].to_dict()
+    assert payload["token_usage"] == {"input_tokens": 12, "output_tokens": 3, "total_tokens": 15}
+    assert "SECRET" not in str(payload)

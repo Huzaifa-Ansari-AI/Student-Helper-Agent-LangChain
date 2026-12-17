@@ -8,6 +8,7 @@ from agent import AgentRuntime, build_agent
 from agent.guardrails import validate_user_input
 from config.logging import configure_logging, get_logger, log_exception
 from config.settings import load_settings
+from observability import configure_tracing
 from persistence import Database, SQLiteCheckpointer
 from services import ConversationService
 
@@ -49,6 +50,7 @@ def main() -> None:
     """Run the interactive CLI loop."""
     settings = load_settings()
     configure_logging(settings.log_level)
+    configure_tracing(settings)
 
     database = Database(settings.database_path)
     checkpointer = SQLiteCheckpointer(database)

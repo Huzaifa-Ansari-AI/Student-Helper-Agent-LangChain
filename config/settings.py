@@ -29,6 +29,7 @@ DEFAULT_DATABASE_PATH = PROJECT_ROOT / "data" / "student_helper.db"
 DEFAULT_MAX_CONTEXT_MESSAGES = 20
 DEFAULT_FRONTEND_ORIGIN = "http://localhost:3000"
 DEFAULT_LOG_LEVEL = "INFO"
+DEFAULT_LANGSMITH_TRACING = False
 
 MISSING_API_KEY_MESSAGE = (
     "GOOGLE_API_KEY is missing. Set it in the environment or in a local .env file."
@@ -52,6 +53,7 @@ class Settings:
     max_context_messages: int = DEFAULT_MAX_CONTEXT_MESSAGES
     frontend_origin: str = DEFAULT_FRONTEND_ORIGIN
     log_level: str = DEFAULT_LOG_LEVEL
+    langsmith_tracing: bool = DEFAULT_LANGSMITH_TRACING
 
     def __post_init__(self) -> None:
         if not self.api_key.strip():
@@ -145,6 +147,19 @@ def _read_database_path(environ: Mapping[str, str]) -> Path:
     return path.resolve()
 
 
+def _read_bool(environ: Mapping[str, str], name: str, default: bool) -> bool:
+    """Read a boolean flag from the environment."""
+    raw_value = environ.get(name)
+    if raw_value is None:
+        return default
+    cleaned = raw_value.strip().lower()
+    if cleaned in {"1", "true", "yes", "on"}:
+        return True
+    if cleaned in {"0", "false", "no", "off"}:
+        return False
+    raise ValueError(f"{name} must be a boolean (true/false)")
+
+
 def load_settings(
     environ: Mapping[str, str] | None = None,
     env_file: Path | None = DEFAULT_ENV_FILE,
@@ -197,6 +212,7 @@ def load_settings(
         frontend_origin=environ.get("FRONTEND_ORIGIN", DEFAULT_FRONTEND_ORIGIN).strip()
         or DEFAULT_FRONTEND_ORIGIN,
         log_level=log_level,
+        langsmith_tracing=_read_bool(environ, "LANGSMITH_TRACING", DEFAULT_LANGSMITH_TRACING),
     )
 
 

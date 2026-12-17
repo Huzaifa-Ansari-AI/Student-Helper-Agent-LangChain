@@ -47,10 +47,17 @@ class AgentEvent:
     run_id: str | None = None
     latency_ms: float | None = None
     error_code: str | None = None
+    session_id: str | None = None
+    token_usage: dict[str, int | float] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-safe event dictionary."""
-        return asdict(self)
+        payload = asdict(self)
+        if payload.get("session_id") is None:
+            payload.pop("session_id", None)
+        if payload.get("token_usage") is None:
+            payload.pop("token_usage", None)
+        return payload
 
 
 def log_agent_event(event: AgentEvent) -> None:
@@ -74,6 +81,58 @@ def _latency_ms(started_at: float | None, clock: Clock) -> float | None:
     if started_at is None:
         return None
     return round(max(0.0, clock() - started_at) * 1000, 2)
+
+
+def _safe_token_usage(value: object) -> dict[str, int | float] | None:
+    """Extract numeric token/cost metadata only; never include content."""
+    if not isinstance(value, Mapping):
+        return None
+    allowed_keys = {
+        "input_tokens",
+        "output_tokens",
+        "total_tokens",
+        "prompt_tokens",
+        "completion_tokens",
+        "total_cost",
+        "input_cost",
+        "output_cost",
+    }
+    usage: dict[str, int | float] = {}
+    for key, item in value.items():
+        if key not in allowed_keys:
+            continue
+        if isinstance(item, bool) or not isinstance(item, (int, float)):
+            continue
+        usage[key] = item
+    return usage or None
+
+
+def _extract_token_usage(response: object) -> dict[str, int | float] | None:
+    """Best-effort extraction of token usage from a LangChain LLM response."""
+    llm_output = getattr(response, "llm_output", None)
+    if isinstance(llm_output, Mapping):
+        for key in ("token_usage", "usage", "usage_metadata"):
+            usage = _safe_token_usage(llm_output.get(key))
+            if usage:
+                return usage
+
+    generations = getattr(response, "generations", None)
+    if isinstance(generations, list):
+        for generation_list in generations:
+            if not isinstance(generation_list, list):
+                continue
+            for generation in generation_list:
+                message = getattr(generation, "message", None)
+                usage = _safe_token_usage(getattr(message, "usage_metadata", None))
+                if usage:
+                    return usage
+                response_meta = getattr(message, "response_metadata", None)
+                if isinstance(response_meta, Mapping):
+                    for key in ("token_usage", "usage", "usage_metadata"):
+                        usage = _safe_token_usage(response_meta.get(key))
+                        if usage:
+                            return usage
+    return None
 
 
 def _failed_tool_result(output: object) -> str | None:
@@ -102,10 +161,12 @@ class AgentEventCollector(BaseCallbackHandler):
         *,
         clock: Clock = time.monotonic,
         validate_output: Callable[[object], StructuredOutputResult] = validate_study_plan_output,
+        session_id: str | None = None,
     ) -> None:
         self._sink = event_sink or log_agent_event
         self._clock = clock
         self._validate_output = validate_output
+        self._session_id = session_id
         self._starts: dict[str, tuple[str, float]] = {}
         self._events: list[AgentEvent] = []
         self._validation_error: AgentError | None = None
@@ -131,6 +192,7 @@ class AgentEventCollector(BaseCallbackHandler):
         run_id: str | None = None,
         latency_ms: float | None = None,
         error_code: str | None = None,
+        token_usage: dict[str, int | float] | None = None,
     ) -> AgentEvent:
         """Create, store, and publish one safe event."""
         safe_code = normalize_error_code(error_code, "UNEXPECTED_ERROR") if error_code else None
@@ -141,6 +203,8 @@ class AgentEventCollector(BaseCallbackHandler):
             run_id=run_id,
             latency_ms=latency_ms,
             error_code=safe_code,
+            session_id=self._session_id,
+            token_usage=token_usage,
         )
         with self._lock:
             self._events.append(event)
@@ -228,7 +292,7 @@ class AgentEventCollector(BaseCallbackHandler):
         self.emit(MODEL_START, name, STARTED, run_id=key)
 
     def on_llm_end(self, response: object, *, run_id: UUID, **kwargs: Any) -> None:
-        """Emit a model completion event with latency only."""
+        """Emit a model completion event with latency and safe usage metadata."""
         key = str(run_id)
         with self._lock:
             start = self._starts.pop(key, None)
@@ -239,6 +303,7 @@ class AgentEventCollector(BaseCallbackHandler):
             COMPLETED,
             run_id=key,
             latency_ms=_latency_ms(start[1] if start else None, self._clock),
+            token_usage=_extract_token_usage(response),
         )
 
     def on_llm_error(

@@ -36,6 +36,7 @@ def test_load_settings_reads_typed_values() -> None:
             "MAX_CONTEXT_MESSAGES": "12",
             "FRONTEND_ORIGIN": "http://localhost:4000",
             "LOG_LEVEL": "warning",
+            "LANGSMITH_TRACING": "true",
         },
         env_file=None,
     )
@@ -54,6 +55,12 @@ def test_load_settings_reads_typed_values() -> None:
     assert settings.max_context_messages == 12
     assert settings.frontend_origin == "http://localhost:4000"
     assert settings.log_level == "WARNING"
+    assert settings.langsmith_tracing is True
+
+
+def test_load_settings_defaults_observability_flags_off() -> None:
+    settings = load_settings(environ={"GOOGLE_API_KEY": "test-key-value"}, env_file=None)
+    assert settings.langsmith_tracing is False
 
 
 def test_load_settings_missing_api_key_is_clear_without_secret() -> None:

@@ -93,7 +93,14 @@ class AgentRuntime:
         self, user_input: str, config: Mapping[str, Any] | None = None
     ) -> AgentRunResult:
         """Run one agent turn and always return a user-safe result."""
-        collector = AgentEventCollector(self._event_sink)
+        session_id = None
+        if isinstance(config, Mapping):
+            configurable = config.get("configurable")
+            if isinstance(configurable, Mapping):
+                raw = configurable.get("thread_id")
+                if isinstance(raw, str) and raw.strip():
+                    session_id = raw.strip()
+        collector = AgentEventCollector(self._event_sink, session_id=session_id)
         run_config = self._build_config(config, collector)
         return self._invoke_with_collector(user_input, run_config, collector)
 
@@ -105,7 +112,14 @@ class AgentRuntime:
         event_sink: EventSink | None = None,
     ) -> AgentRunResult:
         """Run one agent turn and publish events to the provided sink."""
-        collector = AgentEventCollector(event_sink or self._event_sink)
+        session_id = None
+        if isinstance(config, Mapping):
+            configurable = config.get("configurable")
+            if isinstance(configurable, Mapping):
+                raw = configurable.get("thread_id")
+                if isinstance(raw, str) and raw.strip():
+                    session_id = raw.strip()
+        collector = AgentEventCollector(event_sink or self._event_sink, session_id=session_id)
         run_config = self._build_config(config, collector)
         return self._invoke_with_collector(user_input, run_config, collector)
 
