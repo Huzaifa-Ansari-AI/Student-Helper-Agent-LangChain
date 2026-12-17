@@ -1,10 +1,5 @@
-import { PagePlaceholder } from "@/components/layout/page-placeholder";
+import { SchedulePageClient } from "@/components/schedule/schedule-page";
 
 export default function SchedulePage() {
-  return (
-    <PagePlaceholder
-      title="Schedule"
-      description="Course schedule browsing and study-hour calculations will be implemented in FE-008."
-    />
-  );
+  return <SchedulePageClient />;
 }
