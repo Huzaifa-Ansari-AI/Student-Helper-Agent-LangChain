@@ -1,10 +1,5 @@
-import { PagePlaceholder } from "@/components/layout/page-placeholder";
+import { DashboardPageClient } from "@/components/dashboard/dashboard-page";
 
 export default function DashboardPage() {
-  return (
-    <PagePlaceholder
-      title="Dashboard"
-      description="Quick actions and learning overview will be implemented in FE-007."
-    />
-  );
+  return <DashboardPageClient />;
 }
