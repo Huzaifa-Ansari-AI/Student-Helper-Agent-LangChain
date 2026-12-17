@@ -182,6 +182,43 @@ test(
         origin: NEXT_URL,
         permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"],
       });
+      // FE-007 dashboard smoke: real API data, quick actions, responsive layout.
+      await page.send("Page.navigate", { url: `${NEXT_URL}/dashboard` });
+      await waitFor(
+        () =>
+          page
+            .evaluate(`document.body.innerText`)
+            .then(
+              (text) =>
+                text.includes("Welcome back") &&
+                text.includes("Monday, Wednesday") &&
+                text.includes("No conversations yet"),
+            )
+            .catch(() => false),
+        20000,
+        "dashboard real course data and honest empty state",
+      );
+      assert.equal(
+        await page.evaluate(
+          `["/chat","/planner","/schedule","/glossary"].every((href) => Boolean(document.querySelector('a[href="' + href + '"]')))`,
+        ),
+        true,
+        "dashboard quick action links",
+      );
+      await page.send("Emulation.setDeviceMetricsOverride", {
+        width: 320,
+        height: 780,
+        deviceScaleFactor: 1,
+        mobile: true,
+      });
+      await delay(300);
+      assert.equal(
+        await page.evaluate(`document.documentElement.scrollWidth > window.innerWidth`),
+        false,
+        "dashboard no horizontal overflow at 320px",
+      );
+      await page.send("Emulation.clearDeviceMetricsOverride");
+
       await page.send("Page.navigate", { url: `${NEXT_URL}/chat` });
       await ready(page);
 

@@ -178,6 +178,35 @@ export function createMockApi() {
     }
     const path = url.pathname.slice(prefix.length);
 
+    if (path === "/courses" && req.method === "GET") {
+      send(res, 200, {
+        success: true,
+        message: "Courses loaded.",
+        data: [
+          {
+            id: "python",
+            course_name: "Python",
+            aliases: ["py"],
+            days: ["Monday", "Wednesday"],
+            time: "7-9 PM",
+            location: null,
+            notes: null,
+          },
+          {
+            id: "langchain",
+            course_name: "LangChain",
+            aliases: ["lc"],
+            days: ["Saturday"],
+            time: "3-6 PM",
+            location: null,
+            notes: null,
+          },
+        ],
+        error_code: null,
+      });
+      return;
+    }
+
     if (path === "/sessions" && req.method === "GET") {
       send(res, 200, state.sessions);
       return;
