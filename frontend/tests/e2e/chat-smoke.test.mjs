@@ -1,0 +1,356 @@
+/**
+ * Real-browser smoke for FE-005/FE-006 chat flows.
+ * Runs against a local mock API and a local Next.js production build.
+ * No provider keys, no network calls outside localhost.
+ */
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { connectBrowser, connectPage, launchBrowser } from "./cdp.mjs";
+import { createMockApi } from "./mock-api.mjs";
+
+const FRONTEND = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const API_PORT = 8000;
+const NEXT_PORT = 3100 + Math.floor(Math.random() * 300);
+const NEXT_URL = `http://127.0.0.1:${NEXT_PORT}`;
+
+const SNAPSHOT = `(() => ({
+  status: document.querySelector('[role="status"]')?.innerText ?? '',
+  alert: document.querySelector('[role="alert"]')?.innerText ?? '',
+  assistant: [...document.querySelectorAll('article[aria-label="Assistant message"]')].map((a) => a.firstElementChild?.firstElementChild?.innerText ?? ''),
+  user: [...document.querySelectorAll('article[aria-label="Your message"]')].map((a) => a.firstElementChild?.firstElementChild?.innerText ?? ''),
+  composer: document.querySelector('textarea')?.value ?? '',
+  copied: [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Copied'),
+  sessions: [...document.querySelectorAll('aside button')].map((b) => b.innerText),
+  emptyState: document.body.innerText.includes('How can I help you study?'),
+}))()`;
+
+async function sendWithKeyboard(page, text) {
+  const typed = await page.evaluate(`(() => {
+    const ta = document.querySelector('textarea');
+    if (!ta) return false;
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+    setter.call(ta, ${JSON.stringify(text)});
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    return true;
+  })()`);
+  assert.equal(typed, true, "composer should be available for typing");
+  await waitFor(
+    () =>
+      page.evaluate(
+        `![...document.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === 'Send message')?.disabled`,
+      ),
+    5000,
+    "send button enabled after typing",
+  );
+  await page.evaluate(`document.querySelector('textarea').focus()`);
+  await page.send("Input.dispatchKeyEvent", {
+    type: "keyDown",
+    key: "Enter",
+    code: "Enter",
+    windowsVirtualKeyCode: 13,
+    nativeVirtualKeyCode: 13,
+  });
+  await page.send("Input.dispatchKeyEvent", {
+    type: "keyUp",
+    key: "Enter",
+    code: "Enter",
+    windowsVirtualKeyCode: 13,
+    nativeVirtualKeyCode: 13,
+  });
+}
+
+function clickWithLabel(label) {
+  return `(() => {
+    const button = [...document.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === ${JSON.stringify(label)});
+    if (!button) return false;
+    button.click();
+    return true;
+  })()`;
+}
+
+function clickWithText(text) {
+  return `(() => {
+    const button = [...document.querySelectorAll('button')].find((b) => b.textContent.includes(${JSON.stringify(text)}));
+    if (!button) return false;
+    button.click();
+    return true;
+  })()`;
+}
+
+async function waitFor(check, timeoutMs, label) {
+  const deadline = Date.now() + timeoutMs;
+  let last;
+  while (Date.now() < deadline) {
+    last = await check();
+    if (last) return last;
+    await delay(100);
+  }
+  throw new Error(`Timed out waiting for ${label}; last value: ${JSON.stringify(last)}`);
+}
+
+function stopProcessTree(child) {
+  if (!child || child.exitCode !== null) return;
+  if (process.platform === "win32") {
+    spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+  } else {
+    child.kill("SIGTERM");
+  }
+}
+
+function stopPortListeners(port) {
+  if (process.platform !== "win32") return;
+  const output = spawnSync("netstat", ["-ano", "-p", "tcp"], { encoding: "utf8" }).stdout ?? "";
+  const listenerPattern = new RegExp(`TCP\\s+\\S+:${port}\\s+\\S+\\s+LISTENING\\s+(\\d+)`, "i");
+  const pids = new Set();
+  for (const line of output.split(/\r?\n/)) {
+    const match = line.match(listenerPattern);
+    if (match) pids.add(match[1]);
+  }
+  for (const pid of pids) {
+    spawnSync("taskkill", ["/PID", pid, "/T", "/F"], { stdio: "ignore" });
+  }
+}
+
+async function ready(page) {
+  await waitFor(
+    () => page.evaluate(`Boolean(document.querySelector('textarea'))`),
+    20000,
+    "chat composer",
+  );
+  await waitFor(
+    () =>
+      page.evaluate(
+        `Object.keys(document.querySelector('textarea') ?? {}).some((key) => key.startsWith('__reactProps$'))`,
+      ),
+    20000,
+    "React hydration on composer",
+  );
+  await waitFor(
+    () => page.evaluate(`document.body.innerText.includes('How can I help you study?')`),
+    10000,
+    "empty chat state",
+  );
+}
+
+test(
+  "chat browser smoke covers send, stream, tool status, regenerate, retry, copy, and session switch",
+  { timeout: 240_000 },
+  async () => {
+    assert.ok(
+      existsSync(join(FRONTEND, ".next", "BUILD_ID")),
+      "Run `npm run build` before the browser smoke test.",
+    );
+
+    const mock = createMockApi();
+    const nextBin = join(FRONTEND, "node_modules", "next", "dist", "bin", "next");
+    let next;
+    let browser;
+    let page;
+    let browserCdp;
+
+    try {
+      await mock.listen(API_PORT);
+      next = spawn(
+        process.execPath,
+        [nextBin, "start", "--port", String(NEXT_PORT), "--hostname", "127.0.0.1"],
+        { cwd: FRONTEND, stdio: "ignore" },
+      );
+      await waitFor(
+        async () => {
+          try {
+            return (await fetch(`${NEXT_URL}/chat`)).ok;
+          } catch {
+            return false;
+          }
+        },
+        30000,
+        "Next.js server",
+      );
+
+      browser = await launchBrowser();
+      page = await connectPage(browser.port);
+      browserCdp = await connectBrowser(browser.port);
+      await page.send("Page.enable");
+      await page.send("Runtime.enable");
+      await browserCdp.send("Browser.grantPermissions", {
+        origin: NEXT_URL,
+        permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"],
+      });
+      await page.send("Page.navigate", { url: `${NEXT_URL}/chat` });
+      await ready(page);
+
+      // Keyboard send + incremental streaming + tool/status transitions.
+      await sendWithKeyboard(page, "When is my next Python class?");
+      const samples = [];
+      const deadline = Date.now() + 15000;
+      while (Date.now() < deadline) {
+        const snapshot = await page.evaluate(SNAPSHOT);
+        samples.push(snapshot);
+        if (
+          snapshot.assistant.some((text) => text.includes("Schedule found at 7 PM.")) &&
+          snapshot.status === ""
+        ) {
+          break;
+        }
+        await delay(70);
+      }
+
+      const sampleSummary = JSON.stringify(
+        samples.map((item) => ({ status: item.status, assistant: item.assistant[0] ?? "" })),
+      );
+      assert.ok(
+        samples.some((item) => /Thinking\.\.\./.test(item.status)),
+        `thinking status; samples: ${sampleSummary}`,
+      );
+      assert.ok(samples.some((item) => /course schedule/i.test(item.status)), "tool status/chip");
+      assert.ok(
+        samples.some((item) => /Generating response/i.test(item.status)),
+        "generating status",
+      );
+      const assistantDrafts = [
+        ...new Set(samples.map((item) => item.assistant[0] ?? "").filter(Boolean)),
+      ];
+      assert.ok(assistantDrafts.length >= 2, "assistant text rendered incrementally");
+      const afterSend = await page.evaluate(SNAPSHOT);
+      assert.deepEqual(afterSend.user, ["When is my next Python class?"]);
+      assert.equal(afterSend.assistant.length, 1);
+      assert.match(afterSend.assistant[0], /Schedule found at 7 PM\./);
+      assert.equal(afterSend.status, "");
+
+      // Clipboard copy of the assistant message.
+      assert.equal(
+        await page.evaluate(clickWithLabel("Copy assistant message")),
+        true,
+      );
+      await waitFor(() => page.evaluate(SNAPSHOT).then((s) => s.copied), 5000, "copy feedback");
+      const clipboard = await page.evaluate(`navigator.clipboard.readText()`);
+      assert.match(clipboard, /Schedule found at 7 PM\./);
+
+      // Regenerate replaces the last assistant in place (no duplicate turn).
+      assert.equal(
+        await page.evaluate(clickWithLabel("Regenerate last assistant response")),
+        true,
+      );
+      const afterRegenerate = await waitFor(
+        async () => {
+          const snapshot = await page.evaluate(SNAPSHOT);
+          return snapshot.assistant.some((text) => text.includes("Regenerated answer."))
+            ? snapshot
+            : null;
+        },
+        10000,
+        "regenerated assistant",
+      );
+      assert.equal(afterRegenerate.assistant.length, 1);
+      assert.equal(afterRegenerate.user.length, 1);
+      assert.equal(afterRegenerate.assistant[0], "Regenerated answer.");
+
+      // Forced stream failure (and failed fallback) then retry.
+      await fetch(`http://127.0.0.1:${API_PORT}/__control`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ failNextStream: true, failNextChat: true }),
+      });
+      await sendWithKeyboard(page, "Trigger a stream failure");
+      const failed = await waitFor(
+        async () => {
+          const snapshot = await page.evaluate(SNAPSHOT);
+          return snapshot.alert ? snapshot : null;
+        },
+        10000,
+        "stream error alert",
+      );
+      assert.match(failed.alert, /went wrong|try again/i);
+      assert.equal(failed.composer, "Trigger a stream failure");
+      assert.equal(failed.assistant.length, 1);
+      assert.doesNotMatch(failed.assistant[0], /Trigger a stream failure/);
+
+      assert.equal(await page.evaluate(clickWithText("Retry")), true);
+      const retried = await waitFor(
+        async () => {
+          const snapshot = await page.evaluate(SNAPSHOT);
+          return snapshot.user.length === 2 &&
+            snapshot.assistant.length === 2 &&
+            snapshot.assistant[1] === "Schedule found at 7 PM." &&
+            snapshot.alert === ""
+            ? snapshot
+            : null;
+        },
+        15000,
+        "retry recovery",
+      );
+      assert.equal(retried.assistant[1], "Schedule found at 7 PM.");
+      assert.equal(retried.alert, "");
+
+      // Session switch loads the selected session's persisted messages.
+      const secondSession = await (
+        await fetch(`http://127.0.0.1:${API_PORT}/api/v1/sessions`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ title: "Second session" }),
+        })
+      ).json();
+      await fetch(`http://127.0.0.1:${API_PORT}/api/v1/chat`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          session_id: secondSession.id,
+          message: "Second session question",
+        }),
+      });
+      await page.send("Page.reload", { ignoreCache: true });
+      // Session buttons are rendered only after client hydration + API load,
+      // so waiting for them is a stronger readiness signal than DOM presence.
+      await waitFor(
+        () =>
+          page
+            .evaluate(SNAPSHOT)
+            .then((s) => s.sessions.some((text) => /Second session/.test(text)))
+            .catch(() => false), // transient context loss while the page reloads
+        20000,
+        "session list refresh after reload",
+      );
+      assert.equal(
+        await page.evaluate(clickWithText("Second session")),
+        true,
+      );
+      const switched = await waitFor(
+        async () => {
+          const snapshot = await page.evaluate(SNAPSHOT);
+          return snapshot.user.includes("Second session question") ? snapshot : null;
+        },
+        10000,
+        "switched session messages",
+      );
+      assert.equal(switched.assistant.length, 1);
+      assert.match(switched.assistant[0], /Second session answer\./);
+
+      // Basic responsive smoke: no horizontal overflow at 320px.
+      await page.send("Emulation.setDeviceMetricsOverride", {
+        width: 320,
+        height: 780,
+        deviceScaleFactor: 1,
+        mobile: true,
+      });
+      await delay(300);
+      const overflow = await page.evaluate(
+        `document.documentElement.scrollWidth > window.innerWidth`,
+      );
+      assert.equal(overflow, false, "no horizontal overflow at 320px");
+      await page.send("Emulation.clearDeviceMetricsOverride");
+    } finally {
+      browserCdp?.close();
+      page?.close();
+      browser?.cleanup();
+      stopProcessTree(next);
+      stopPortListeners(NEXT_PORT);
+      await mock.close();
+    }
+  },
+);
