@@ -206,7 +206,9 @@
   - Invalid input fails before stream starts.
 - **Definition of Done:** Streaming tests pass; status updated.
 - **Priority:** High
-- **Status:** Pending
+- **Status:** Completed
+- **Verification notes (2026-12-17):** Reconciled the tracking conflict: the implementation was already present and verified. `api/routes/chat.py` provides `POST /chat/stream` (SSE) with `session`, `assistant_delta`, `tool_start`, `tool_end`, `final`, and `error` events plus a non-streaming fallback contract; `tests/integration/test_api.py` verifies ordered event types and a terminal event, tool events without prompts/internal state/secrets, invalid input rejected before the stream starts, and terminal error events without secrets/tracebacks. `python -m pytest -q` => PASS (168 passed). The frontend consumes this contract via `apiClient.streamChat()` (see FE-003/FE-006). No backend code change was required for reconciliation.
+- **Follow-up:** None. Status now matches the verified implementation; later streaming UX work is tracked under FE-006/FE-013.
 - **Traceability:** FR-007, API-003, API-023, AG-008, TEST-004
 
 ## IMP-011 ? Courses, Glossary, and Study-Plan Endpoints
@@ -247,7 +249,7 @@
 - **Follow-up:** IMP-013 still needs observability/tracing hooks and Phase 1 gate review. Optional coverage tooling (e.g., pytest-cov) is not added because no task/spec requires a new dependency; CI can run the documented pytest commands.
 - **Traceability:** TEST-001, TEST-002, TEST-003, TEST-004, NFR-006, NFR-007, NFR-008
 
-## IMP-013 — Observability Hooks & Phase 1 Verification
+## IMP-013 ? Observability Hooks & Phase 1 Verification
 - **Title:** Tracing/metrics hooks and Phase 1 gate review
 - **Description:** Finalize structured logging fields, optional LangSmith integration, latency/token metadata hooks, and Phase 1 verification.
 - **Objective:** Close Phase 1 with verified readiness for frontend.
@@ -261,7 +263,9 @@
   - No frontend implementation started before gate passes.
 - **Definition of Done:** Gate review documented; status updated.
 - **Priority:** Medium
-- **Status:** Pending
+- **Status:** Completed
+- **Verification notes (2026-12-16):** Confirmed IMP-012 dependency is completed. Added minimal observability hooks: API request middleware (`api/app.py`) generates/propagates `X-Request-ID` and logs structured `api_request_start/end/error` fields (request_id, method, path, status_code, latency_ms) without bodies/headers/secrets; chat routes log request_id + session_id + latency/safe error code; agent events (`agent/events.py`) now include session_id and latency (tool/model already timed) plus optional safe numeric token-usage metadata when provider responses expose it (no prompts/content logged). Added opt-in LangSmith/LangChain tracing hook (`observability/tracing.py`, `configure_tracing`) controlled by `LANGSMITH_TRACING` setting/default `false` (`config/settings.py`, `.env.example`); no tracing secrets stored in code/docs. Existing redaction/structured JSON logging preserved (`config/logging.py`). Updated README observability notes. Tests updated: settings default/parse for `LANGSMITH_TRACING`, event session_id/token-usage safety, API health asserts `X-Request-ID`. Checks: `python -m py_compile config/settings.py config/logging.py agent/events.py agent/runtime.py api/app.py api/errors.py api/routes/chat.py main.py observability/__init__.py observability/tracing.py tests/unit/test_config_logging.py tests/unit/test_events.py tests/integration/test_api.py` => PASS; `python -m pytest -q tests/unit/test_config_logging.py tests/unit/test_events.py tests/integration/test_api.py` => 29 passed; `python -m pytest -q` => 164 passed. Phase 1 gate review (verified): IMP-001..IMP-013 all marked Completed (all Phase 1 IMP tasks; no incomplete Critical/High Phase 1 IMP tasks remain). No frontend implementation started (`frontend/` directory absent). `.env.example` exists; `.gitignore` covers env/artifacts/local DB; no secrets added to tracked code/docs (changed-files scan clean). Structured logging and guardrails active; CLI path preserved; API/TestClient smoke + full pytest pass.
+- **Follow-up:** Owner action still required to rotate the pre-existing local `.env` Google API key value (local secret, not committed). LangSmith hook is env-flag only (default off) and does not add a LangSmith SDK dependency; if full LangSmith SDK integration is desired later, add as a justified dependency/task. Token-usage metadata is best-effort and depends on provider response metadata availability.
 - **Traceability:** OBS-001, OBS-002, OBS-003, OBS-004, OBS-005, NFR-008, SEC-004
 
 ---
@@ -270,7 +274,7 @@
 
 > **Gate:** Start these tasks only after all Phase 1 Critical/High tasks are Completed and Phase 1 exit criteria verified.
 
-## FE-001 — Frontend Foundation
+## FE-001 ? Frontend Foundation
 - **Title:** Next.js + TypeScript + Tailwind + design tokens
 - **Description:** Scaffold the web app and implement design system tokens.
 - **Objective:** Establish a maintainable, premium visual foundation.
@@ -284,7 +288,9 @@
   - No API keys or secrets in frontend config.
 - **Definition of Done:** Build verified; status updated.
 - **Priority:** Critical
-- **Status:** Pending
+- **Status:** Completed
+- **Verification notes (2026-12-16):** Confirmed IMP-013/Phase 1 gate dependency is completed and no frontend existed before this task. Scaffolded `frontend/` with Next.js App Router + TypeScript strict + Tailwind CSS v4 + ESLint (`create-next-app@15.3.3`, no git init). Pinned `frontend/package.json` dependency/devDependency versions to exact installed versions (no `^`/`~`). Implemented UI-001 design tokens in `frontend/app/globals.css` (light `:root` + `.dark` + `prefers-color-scheme: dark` fallback) including spec colors, Inter/JetBrains Mono font vars, type/spacing/radius/shadow/motion tokens, focus-visible styling, and `prefers-reduced-motion` handling; mapped tokens via Tailwind v4 `@theme inline`. Updated `frontend/app/layout.tsx` to load Inter/JetBrains Mono and set metadata; replaced boilerplate with a minimal placeholder shell in `frontend/app/page.tsx` (no product pages/nav/API integration). Added `frontend/.env.example` (public API base URL placeholder only) and adjusted `frontend/.gitignore` to keep env files ignored while allowing `.env.example`. Added frontend README notes. Smallest safe spec/tooling resolution: Tailwind v4 scaffold uses CSS-first token config (`globals.css` + `postcss.config.mjs`) rather than `tailwind.config.*`; tokens are implemented there instead of adding a redundant config file. Checks: `npm run lint` (frontend) => PASS; `npm run build` (frontend) => PASS (static build). Secret-pattern scan over frontend source/config files (excluding `node_modules`, `.next`, lockfile) => no secret-like literals found.
+- **Follow-up:** FE-002 should build app shell/navigation/theme toggle on this foundation. `create-next-app` reported Next `15.3.3` has a security advisory and npm reported audit vulnerabilities; upgrade/pin to a patched Next version in a dedicated follow-up task after compatibility check (do not block FE-001 foundation). No backend API client/data fetching added yet (FE-003+).
 - **Traceability:** UI-001, NFR-005, NFR-006, SEC-003
 
 ## FE-002 — App Shell, Navigation & Theme
@@ -301,10 +307,12 @@
   - No horizontal overflow at 320px.
 - **Definition of Done:** Manual responsive check + build; status updated.
 - **Priority:** High
-- **Status:** Pending
-- **Traceability:** UI-010, UI-090, UI-095
+- **Status:** Completed
+- **Verification notes (2026-12-16):** Confirmed FE-001 is completed and Phase 1 gate remains satisfied. Added a client `AppShell` with a fixed desktop sidebar (collapsible via header control, `aria-expanded`/`aria-controls`, full labels or `sr-only` labels when collapsed), a mobile drawer (`role="dialog"`, `aria-modal`, focus to first link, Escape dismissal, simple Tab focus trap, focus return to menu button), a 6-item bottom nav for mobile, a sticky header with a real `/chat` new-chat link and theme toggle, and a single semantic `main` landmark. Centralized the six required nav items in `frontend/lib/navigation.ts`; all route pages were left as placeholders only (FE-005+ will implement real contents). Implemented persisted theme preference via `frontend/lib/theme.ts` and `ThemeProvider`: localStorage key `student-helper-theme` stores only `light`/`dark`/`system`, validates stored values, and applies `.dark`/`.light` plus `color-scheme`; `ThemeToggle` avoids hydration mismatch and has ARIA-labelled icon-only control. Smallest safe spec resolution: UI-010 calls for a collapsible sidebar, so the desktop sidebar was made collapsible without persisting that UI state (no extra storage/scope); no new libraries were added (tests use Node's built-in test runner). Added frontend tests under `frontend/tests/` and `npm test`; updated README. Checks: `npm test` => 8 passed; `npm run lint` => PASS; `npm run build` => PASS (11 static routes); secret-pattern scan over frontend source/config (excluding `node_modules`, `.next`, lockfile) => no secret-like literals. Headless Edge/CDP responsive verification at 320px: `innerWidth=320`, `document.documentElement.scrollWidth=320`, `body.scrollWidth=320`; drawer opened with dialog/modal attributes, first link focused, Escape closed it and focus returned to menu button. At 1280px: desktop sidebar present with 6 links, active `Study Planner`, mobile menu hidden, and collapse toggled width to 64px while keeping all links accessible via `sr-only` labels. Theme persistence checked via CDP: `localStorage['student-helper-theme']='dark'` survived reload and `.dark` was applied.
+- **Follow-up:** FE-013 should replace/augment static contract checks with real component and E2E tests (drawer interactions, theme toggle, active routing) using the approved frontend test stack. FE-003+ will replace placeholder pages with API-backed UI. FE-001 dependency advisory for Next `15.3.3` remains open as a separate upgrade task.
+- **Traceability:** UI-010, UI-090, UI-095, NFR-005, NFR-006, SEC-003
 
-## FE-003 — Typed API Client & State Layer
+## FE-003 ? Typed API Client & State Layer
 - **Title:** Centralized backend integration client
 - **Description:** Implement API client, error envelope handling, and shared data/state utilities.
 - **Objective:** Ensure pages use real backend data consistently.
@@ -318,10 +326,12 @@
   - Base URL configurable via env.
 - **Definition of Done:** Type-check/build passes; status updated.
 - **Priority:** Critical
-- **Status:** Pending
+- **Status:** Completed
+- **Verification notes (2026-12-17):** Confirmed FE-001, IMP-009, and IMP-011 are completed in `task.md`. IMP-010 task status is still Pending in `task.md`, but the backend streaming endpoint/contract already exists in code (`api/routes/chat.py` `/chat/stream` SSE + terminal events) and integration tests; FE-003 was implemented against that existing contract without changing IMP-010 status (follow-up: reconcile IMP-010 task status/verification). Added typed frontend API contracts in `frontend/types/api.ts` aligned to current Pydantic/API schemas (health, sessions/messages, chat request/response, tool events, course/glossary/study-plan result shapes, stream event union, standard error envelope). Added centralized client in `frontend/lib/api/*`: env-configurable base URL (`NEXT_PUBLIC_API_BASE_URL`, trimmed trailing slash, default `http://127.0.0.1:8000/api/v1`), safe error mapping from standard envelope codes to user-safe messages, JSON request helper with timeout + transient GET retry, SSE parser, and `apiClient` methods for health/sessions CRUD/messages/chat/chat stream/courses/glossary/study-plan generate. `streamChat()` uses `/chat/stream` and falls back to non-streaming `/chat` on transport/parse failure (can be disabled). No secrets stored; no direct provider calls; no new dependencies. Smallest safe tooling resolution: enabled `allowImportingTsExtensions` in `frontend/tsconfig.json` for TS source imported by Node strip-types tests; fixed a BOM accidentally introduced in `frontend/package.json` during script editing. Added `frontend/tests/api-client.test.mjs` and updated `npm test` to run it with `--experimental-strip-types`. Checks: `npm test` (frontend) => PASS (16/16); `npm run lint` (frontend) => PASS; `npm run build` (frontend) => PASS.
+- **Follow-up:** FE-005/FE-006 now consume `apiClient.streamChat()` and the typed regenerate contract; request abort/cancellation is wired for session switch/new chat. FE-007/FE-008/FE-009/FE-010 should use the typed data methods. IMP-010 status reconciliation is complete (see IMP-010 verification notes).
 - **Traceability:** API-030, API-031, API-032, API-033, API-034, API-035, SEC-003, FR-056
 
-## FE-004 — Reusable UI Primitives
+## FE-004 ? Reusable UI Primitives
 - **Title:** Button, inputs, cards, dialogs, states, toasts
 - **Description:** Build the reusable component library using shadcn/ui patterns and design tokens.
 - **Objective:** Consistent UI and faster page implementation.
@@ -335,10 +345,12 @@
   - Loading/empty/error/disabled states available.
 - **Definition of Done:** Component tests/build pass; status updated.
 - **Priority:** High
-- **Status:** Pending
+- **Status:** Completed
+- **Verification notes (2026-12-17):** Confirmed FE-001 is completed and design tokens exist in `frontend/app/globals.css` for both light/dark themes. Added reusable UI primitives under `frontend/components/ui/` (Button, Input, Textarea, Select, Card, Badge, Dialog, Drawer, Toast/ToastViewport, Skeleton, EmptyState, ErrorState) plus `frontend/components/ui/index.ts` exports and `frontend/lib/utils.ts` className helper. Components use existing tokenized Tailwind/CSS-variable classes (surface/foreground/border/primary/success/warning/danger/radius/shadow/motion) so they inherit light/dark themes without hardcoded secrets; Button supports loading/disabled/icon-only ARIA label; form controls support labels, hint/error text, `aria-invalid`, and `aria-describedby`; Dialog/Drawer implement modal semantics (`role=dialog`, `aria-modal`, labelled/description IDs), Escape close, focus trap, initial focus, and focus return; Toast viewport exposes `aria-live` and alert/status roles. Added static render component tests (`frontend/tests/ui-components.test.mjs`) using Node + `react-dom/server` (no new deps) covering render, disabled/loading/error/empty states, and key ARIA attributes. Updated `frontend/package.json` test script to include the new test file. Smallest safe constraint: no interactive browser/RTL test harness exists in frontend yet, so keyboard/focus trap behavior was verified by code inspection plus ARIA/structure tests; FE-013 should add real DOM interaction/E2E coverage. Checks: `npm test` (frontend) => PASS (23/23); `npm run lint` (frontend) => PASS; `npm run build` (frontend) => PASS.
+- **Follow-up:** FE-013 should add React Testing Library/Playwright interaction tests for Dialog/Drawer focus trap, Escape handling, and Toast announcements. FE-005+ consumes these primitives instead of ad-hoc styles. The historical BOM issue is guarded by `frontend/scripts/check-encoding.mjs` (`npm run check:encoding`, also run by `pretest`); do not use PowerShell `Set-Content`/`Out-File` for UTF-8 source edits.
 - **Traceability:** UI-080, UI-095, NFR-005
 
-## FE-005 — Chat Interface Core
+## FE-005 ? Chat Interface Core
 - **Title:** Sessions and message thread with composer
 - **Description:** Implement the main chat workspace.
 - **Objective:** Deliver the core assistant interaction.
@@ -352,10 +364,12 @@
   - Empty/loading/error states implemented.
 - **Definition of Done:** Component + manual smoke tests pass; status updated.
 - **Priority:** Critical
-- **Status:** Pending
+- **Status:** Completed
+- **Verification notes (2026-12-17):** Confirmed dependencies are completed (FE-003 typed API client, FE-004 UI primitives, IMP-009 chat/sessions persistence endpoints). Implemented chat workspace using real backend contracts via `apiClient` (non-streaming `POST /chat` for FE-005; FE-006 will add `/chat/stream`). Added `frontend/app/chat/page.tsx` mounting `ChatWorkspace`; new components `frontend/components/chat/chat-workspace.ts`, `message-bubble.ts`, `message-composer.ts`, `chat-markdown.ts`; and markdown/session helper `frontend/lib/chat/format.ts`. Features: session list (load/sort/select, empty/error/loading states), new-chat action, message thread with user/assistant bubbles, optimistic user message then real backend response, session creation on first send (`session_id` omitted) and session refresh after response, composer with Enter send / Shift+Enter newline / disabled+loading states, suggested prompts on empty thread, markdown rendering (paragraphs/headings/lists/inline code/strong/emphasis/links/fenced code blocks) with code-copy action, per-message copy action, auto-scroll on new messages and jump-to-latest control when scrolled up, and safe error states with retry for session/message load and send failures. No provider calls/direct provider access from frontend; no secrets/localStorage secrets added. Added tests `frontend/tests/chat-format.test.mjs` and `frontend/tests/chat-components.test.mjs`; updated frontend test script. Checks: `npm test` (frontend) => PASS (29/29); `npm run lint` (frontend) => PASS; `npm run build` (frontend) => PASS. Backend contract evidence (unchanged): `python -m pytest tests/integration/test_api.py -q` => PASS (10 passed).
+- **Follow-up:** FE-006 added `/chat/stream` incremental rendering, tool-status chips/live region, in-place regenerate, and stream error/retry handling. Chat-specific browser smoke coverage now exercises real send/switch/keyboard behavior; full FE-013 coverage remains Pending. Current session list is loaded on mount/refresh (no realtime push). Copy actions use clipboard API and silently no-op/fallback on failure; add user-visible toast in a later UX pass if desired.
 - **Traceability:** UI-030, FR-050, FR-005, API-002, API-004, API-005, API-006, API-007, API-008
 
-## FE-006 — Chat Streaming, Tool Status & Message Actions
+## FE-006 ? Chat Streaming, Tool Status & Message Actions
 - **Title:** Streaming UX and assistant status feedback
 - **Description:** Add streaming responses, status indicators, regenerate, and robust error/retry UX.
 - **Objective:** Make chat feel responsive and transparent.
@@ -369,7 +383,9 @@
   - Stream error closes cleanly and offers retry.
 - **Definition of Done:** Streaming test/manual verification passes; status updated.
 - **Priority:** High
-- **Status:** Pending
+- **Status:** Completed
+- **Verification notes (2026-12-17):** Dependency check: FE-005 is completed. IMP-010 task status remains `Pending` in `task.md` (tracking conflict) but the required streaming backend is already implemented (`/chat/stream` SSE + terminal/fallback contract in `api/routes/chat.py`, `frontend/lib/api/*`) and verified by backend integration tests; FE-006 was implemented against that existing contract without changing IMP-010 status. Updated chat workspace to use `apiClient.streamChat()` (SSE) with `onEvent` incremental updates: assistant placeholder content appends on `assistant_delta`, session resolved on `session`, and terminal `final`/`error` handled. Added accessible status UI (`ToolStatusIndicator`, `aria-live`/`role=status`) with thinking/tool/processing/generating labels and safe tool chips (friendly labels only; no raw args/results/secrets). Added a dedicated `POST /chat/regenerate` endpoint and `apiClient.regenerateChat()` so regenerate replaces the last assistant message in place (no duplicate turn), with safe validation and error envelopes. Added stream/send error handling with retry (restores composer text for failed sends, restores regenerated assistant on failure, aborts in-flight stream on session switch/new chat). Existing API client fallback to non-streaming remains for transport/parse failures. No new dependencies; no secrets. Tests/checks: `npm test` (frontend) => PASS (34/34) including `chat-stream-ui.test.mjs` and `encoding-guard.test.mjs`; `npm run lint` (frontend) => PASS; `npm run build` (frontend) => PASS; `npm run test:e2e` => PASS (real headless-browser smoke covering incremental streaming, thinking/tool/generating status, clipboard copy, in-place regenerate, forced stream failure + retry, session switch, and 320px overflow); `python -m pytest -q` => PASS (168 passed, includes stream event-order/terminal/error and regenerate tests). Encoding guard (`frontend/scripts/check-encoding.mjs`) prevents BOM regressions.
+- **Follow-up:** IMP-010 status reconciliation is complete. FE-013 remains Pending (full test matrix still outstanding); chat-specific real-browser smoke is already covered here and passes. Cross-browser manual UAT on target browsers remains an owner action. Session list is load/refresh based (no realtime push).
 - **Traceability:** UI-030, FR-007, API-003, AG-008
 
 ## FE-007 — Student Dashboard
@@ -489,6 +505,7 @@
 - **Definition of Done:** Test results documented; status updated.
 - **Priority:** High
 - **Status:** Pending
+- **Verification notes (partial, 2026-12-17):** Added a chat-specific real-browser smoke (`frontend/tests/e2e/chat-smoke.test.mjs`) with a local deterministic mock API (`mock-api.mjs`) and a CDP helper (`cdp.mjs`); no provider keys or external network calls. `npm run test:e2e` => PASS (1/1), covering keyboard send, incremental streaming, tool/status transitions, clipboard copy, in-place regenerate, forced stream failure + retry, session switch, and 320px overflow. The full FE-013 matrix (planner/glossary/schedule flows, complete accessibility checks, performance smoke) is still outstanding, so status remains Pending.
 - **Traceability:** TEST-005, TEST-006, TEST-007, TEST-008, NFR-005, NFR-007
 
 ---

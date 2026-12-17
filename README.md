@@ -1,7 +1,7 @@
 # Student Helper Agent (LangChain)
 
 ## Current Status
-This repository currently contains an early prototype CLI application with a validated backend foundation, persistent local conversation storage, and a FastAPI JSON API foundation. Web frontend and streaming endpoints are planned but not yet implemented.
+This repository contains a validated backend foundation (persistent local conversation storage, FastAPI JSON API, and SSE streaming) plus a Next.js web frontend foundation with a working chat workspace and reusable UI components. Remaining frontend feature pages and full E2E coverage are tracked in `task.md`.
 
 ## Current Features
 - Terminal-based chat with a LangChain/LangGraph agent
@@ -66,15 +66,42 @@ Type `exit` to stop the CLI. The CLI reuses the local `student-1` session, so ac
 python -m uvicorn api.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-Endpoints are prefixed with `/api/v1`. Interactive API docs are available at `http://127.0.0.1:8000/docs`. Set `FRONTEND_ORIGIN` in `.env` to the browser origin allowed by CORS (default `http://localhost:3000`).
+Endpoints are prefixed with `/api/v1`. Interactive API docs are available at `http://127.0.0.1:8000/docs`. Set `FRONTEND_ORIGIN` in `.env` to the browser origin allowed by CORS (default `http://localhost:3000`). API responses include an `X-Request-ID` header for local tracing.
 
 Available now:
 
 - `GET /api/v1/health`
 - `POST /api/v1/sessions`, `GET /api/v1/sessions`, `GET /api/v1/sessions/{session_id}`, `GET /api/v1/sessions/{session_id}/messages`, `DELETE /api/v1/sessions/{session_id}`
 - `POST /api/v1/chat` with optional `session_id` and required `message`
+- `POST /api/v1/chat/stream` (SSE; emits `session`, `assistant_delta`, `tool_start`, `tool_end`, `final`, `error` and closes on a terminal event)
+- `POST /api/v1/chat/regenerate` with required `session_id` and optional `message_id`; replaces the target assistant message in place
+- `GET /api/v1/courses`, `GET /api/v1/courses/{course_id}`
+- `GET /api/v1/glossary`, `GET /api/v1/glossary/{term}`
+- `POST /api/v1/study-plans/generate`
 
-Streaming chat and data endpoints are planned in later tasks.
+Streaming is SSE-first (`text/event-stream`). Use `POST /api/v1/chat` as the non-streaming fallback contract.
+
+## Run the Frontend
+
+The web app lives in `frontend/` and calls the API through `NEXT_PUBLIC_API_BASE_URL` (see `frontend/.env.example`).
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+Open `http://localhost:3000`. Full frontend setup and architecture notes are in `frontend/README.md`.
+
+Quality checks:
+
+```powershell
+cd frontend
+npm test          # unit/contract tests + encoding guard
+npm run lint
+npm run build
+npm run test:e2e  # browser smoke against a mock/local API
+```
 
 ## Local Persistence
 Conversation sessions and messages are stored in `data/student_helper.db` by default. Set `DATABASE_PATH` in `.env` to use another local path. Set `MAX_CONTEXT_MESSAGES` to control how many recent messages are sent to the model; the full history remains available from the repository.
@@ -123,6 +150,12 @@ Pytest is configured via `pytest.ini` (`testpaths = tests`) so CI can run `pytho
 Runtime failures use safe codes (`LIMIT_EXCEEDED`, `TIMEOUT`, `PROVIDER_ERROR`, `TOOL_ERROR`, `VALIDATION_ERROR`, `UNEXPECTED_ERROR`) and never expose raw provider errors.
 
 Guardrails reduce risk but are not a perfect prompt-injection defense.
+
+## Observability
+
+- Structured JSON logs include API request start/end fields (`request_id`, method, path, status/latency) and chat turn fields (`request_id`, `session_id`, latency, safe error code).
+- Agent/model/tool events include latency and optional safe token-usage metadata when the provider exposes it; prompts, message content, and secrets are not logged.
+- LangSmith/LangChain tracing is opt-in only (`LANGSMITH_TRACING=false` by default). Enable it intentionally via environment configuration; do not place tracing secrets in source or logs.
 
 ## Dependency Baseline
 `requirement.txt` pins the versions used by the local `.venv`, including the FastAPI/Uvicorn API dependencies added in IMP-009. Automated tests and project structure are described above.
