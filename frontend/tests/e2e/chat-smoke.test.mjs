@@ -219,6 +219,74 @@ test(
       );
       await page.send("Emulation.clearDeviceMetricsOverride");
 
+      // FE-008 schedule smoke: real course data, search filter, unknown empty state.
+      await page.send("Page.navigate", { url: `${NEXT_URL}/schedule` });
+      await waitFor(
+        () =>
+          page
+            .evaluate(`document.body.innerText`)
+            .then(
+              (text) =>
+                text.includes("Course schedule") &&
+                text.includes("Python") &&
+                text.includes("Monday, Wednesday") &&
+                text.includes("7-9 PM"),
+            )
+            .catch(() => false),
+        20000,
+        "schedule real course data",
+      );
+      const scheduleTyped = await page.evaluate(`(() => {
+        const input = document.querySelector('input#course-search');
+        if (!input) return false;
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        setter.call(input, 'python');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+      })()`);
+      assert.equal(scheduleTyped, true, "schedule search input available");
+      await waitFor(
+        () =>
+          page
+            .evaluate(`(() => {
+              const text = document.body.innerText;
+              return text.includes('Python') && !text.includes('LangChain') && text.includes('1 course');
+            })()`)
+            .catch(() => false),
+        10000,
+        "schedule search filters results",
+      );
+      await page.evaluate(`(() => {
+        const input = document.querySelector('input#course-search');
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        setter.call(input, 'biology');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+      })()`);
+      await waitFor(
+        () =>
+          page
+            .evaluate(`document.body.innerText.includes('No matching courses') && document.body.innerText.includes('biology')`)
+            .catch(() => false),
+        10000,
+        "schedule unknown query empty state",
+      );
+      await page.send("Emulation.setDeviceMetricsOverride", {
+        width: 320,
+        height: 780,
+        deviceScaleFactor: 1,
+        mobile: true,
+      });
+      await delay(300);
+      assert.equal(
+        await page.evaluate(`document.documentElement.scrollWidth > window.innerWidth`),
+        false,
+        "schedule no horizontal overflow at 320px",
+      );
+      await page.send("Emulation.clearDeviceMetricsOverride");
+
       await page.send("Page.navigate", { url: `${NEXT_URL}/chat` });
       await ready(page);
 
