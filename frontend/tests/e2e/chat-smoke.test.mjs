@@ -139,7 +139,7 @@ async function ready(page) {
 }
 
 test(
-  "browser smoke covers dashboard, schedule, glossary, and chat flows",
+  "browser smoke covers dashboard, schedule, glossary, planner, and chat flows",
   { timeout: 240_000 },
   async () => {
     assert.ok(
@@ -354,6 +354,141 @@ test(
         await page.evaluate(`document.documentElement.scrollWidth > window.innerWidth`),
         false,
         "glossary no horizontal overflow at 320px",
+      );
+      await page.send("Emulation.clearDeviceMetricsOverride");
+
+      // FE-010 planner smoke: valid backend plan, inline validation, copy, regeneration.
+      await page.send("Page.navigate", { url: `${NEXT_URL}/planner` });
+      await waitFor(
+        () =>
+          page
+            .evaluate(
+              `document.body.innerText.includes('Study planner') && Boolean(document.querySelector('#planner-topics')) && Boolean(document.querySelector('#planner-hours'))`,
+            )
+            .catch(() => false),
+        20000,
+        "planner form",
+      );
+      await waitFor(
+        () =>
+          page
+            .evaluate(
+              `Object.keys(document.querySelector('#planner-topics') ?? {}).some((key) => key.startsWith('__reactProps$'))`,
+            )
+            .catch(() => false),
+        20000,
+        "React hydration on planner form",
+      );
+      await waitFor(
+        () =>
+          page
+            .evaluate(
+              `Object.keys(document.querySelector('form') ?? {}).some((key) => key.startsWith('__reactProps$'))`,
+            )
+            .catch(() => false),
+        20000,
+        "React hydration on planner submit form",
+      );
+      const plannerTyped = await page.evaluate(`(() => {
+        const topics = document.querySelector('#planner-topics');
+        const hours = document.querySelector('#planner-hours');
+        if (!topics || !hours) return false;
+        const topicsSetter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+        topicsSetter.call(topics, 'Python\\nLangChain');
+        topics.dispatchEvent(new Event('input', { bubbles: true }));
+        const hoursSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        hoursSetter.call(hours, '2');
+        hours.dispatchEvent(new Event('input', { bubbles: true }));
+        return true;
+      })()`);
+      assert.equal(plannerTyped, true, "planner topics and hours inputs available");
+      assert.equal(
+        await page.evaluate(`(() => {
+          const form = document.querySelector('form');
+          if (!form) return false;
+          form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+          return true;
+        })()`),
+        true,
+        "planner generate button",
+      );
+      await waitFor(
+        () =>
+          page
+            .evaluate(`(() => {
+              const text = document.body.innerText;
+              return text.includes('Your study plan') &&
+                text.includes('1. Python') &&
+                text.includes('2. LangChain') &&
+                text.includes('4 hours total') &&
+                text.includes('Study one topic at a time, then review it before moving on.') &&
+                text.includes('Plan ready');
+            })()`)
+            .catch(() => false),
+        20000,
+        "planner valid backend plan",
+      );
+      assert.equal(
+        await page.evaluate(clickWithText("Regenerate plan")),
+        true,
+        "planner regenerate button",
+      );
+      await waitFor(
+        () =>
+          page
+            .evaluate(
+              `document.body.innerText.includes('Regenerated tip: recall each topic without notes, then check what you missed.')`,
+            )
+            .catch(() => false),
+        10000,
+        "planner regeneration",
+      );
+      await page.send("Page.bringToFront");
+      await page.evaluate(`document.querySelector('#planner-hours').focus()`);
+      assert.equal(await page.evaluate(clickWithText("Copy plan")), true, "planner copy button");
+      await waitFor(
+        () => page.evaluate(`document.body.innerText.includes('Copied')`).catch(() => false),
+        5000,
+        "planner copy feedback",
+      );
+      await page.evaluate(`(() => {
+        const topics = document.querySelector('#planner-topics');
+        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+        setter.call(topics, '');
+        topics.dispatchEvent(new Event('input', { bubbles: true }));
+        return true;
+      })()`);
+      assert.equal(
+        await page.evaluate(`(() => {
+          const form = document.querySelector('form');
+          if (!form) return false;
+          form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+          return true;
+        })()`),
+        true,
+        "planner generate with empty topics",
+      );
+      await waitFor(
+        () =>
+          page
+            .evaluate(
+              `document.body.innerText.includes('Add at least one topic.') && document.querySelector('#planner-topics').getAttribute('aria-invalid') === 'true'`,
+            )
+            .catch(() => false),
+        10000,
+        "planner inline validation",
+      );
+      await page.send("Emulation.setDeviceMetricsOverride", {
+        width: 320,
+        height: 780,
+        deviceScaleFactor: 1,
+        mobile: true,
+      });
+      await delay(300);
+      assert.equal(
+        await page.evaluate(`document.documentElement.scrollWidth > window.innerWidth`),
+        false,
+        "planner no horizontal overflow at 320px",
       );
       await page.send("Emulation.clearDeviceMetricsOverride");
 

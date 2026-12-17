@@ -18,6 +18,7 @@ export function createMockApi() {
     nextId: 1,
     failNextStream: false,
     failNextChat: false,
+    studyPlanCalls: 0,
   };
 
   function newId(prefix) {
@@ -249,6 +250,58 @@ export function createMockApi() {
         success: true,
         message: `${matches.length} term(s) available.`,
         data: matches,
+        error_code: null,
+      });
+      return;
+    }
+
+    if (path === "/study-plans/generate" && req.method === "POST") {
+      const payload = await readBody(req);
+      const topics = Array.isArray(payload.topics)
+        ? payload.topics.map((value) => String(value).trim()).filter(Boolean)
+        : [];
+      if (topics.length === 0) {
+        const error = envelope("INVALID_INPUT", "Please provide at least one topic.", 400);
+        send(res, error.status, error.body);
+        return;
+      }
+      const hoursValues = [payload.hours_per_topic, payload.available_hours].filter(
+        (value) => value !== null && value !== undefined,
+      );
+      for (const value of hoursValues) {
+        if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+          const label = payload.hours_per_topic === value ? "Hours per topic" : "Available hours";
+          const error = envelope(
+            "INVALID_INPUT",
+            `${label} must be a positive, finite number.`,
+            400,
+          );
+          send(res, error.status, error.body);
+          return;
+        }
+      }
+      const perTopic =
+        payload.hours_per_topic ??
+        (payload.available_hours !== null && payload.available_hours !== undefined
+          ? payload.available_hours / topics.length
+          : 1);
+      const totalHours = Number((perTopic * topics.length).toFixed(2));
+      state.studyPlanCalls += 1;
+      const tip =
+        state.studyPlanCalls === 1
+          ? payload.tip ?? "Study one topic at a time, then review it before moving on."
+          : "Regenerated tip: recall each topic without notes, then check what you missed.";
+      send(res, 200, {
+        success: true,
+        message: `Study plan created for ${topics.length} topics.`,
+        data: {
+          topics,
+          hours_per_topic: perTopic,
+          total_hours: totalHours,
+          tip,
+          breakdown: topics.map((topic) => ({ topic, hours: perTopic })),
+          generated_at: now(),
+        },
         error_code: null,
       });
       return;
