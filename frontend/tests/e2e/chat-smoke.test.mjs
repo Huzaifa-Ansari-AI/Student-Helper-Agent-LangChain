@@ -139,7 +139,7 @@ async function ready(page) {
 }
 
 test(
-  "chat browser smoke covers send, stream, tool status, regenerate, retry, copy, and session switch",
+  "browser smoke covers dashboard, schedule, glossary, and chat flows",
   { timeout: 240_000 },
   async () => {
     assert.ok(
@@ -284,6 +284,76 @@ test(
         await page.evaluate(`document.documentElement.scrollWidth > window.innerWidth`),
         false,
         "schedule no horizontal overflow at 320px",
+      );
+      await page.send("Emulation.clearDeviceMetricsOverride");
+
+      // FE-009 glossary smoke: real backend terms, debounced search, no-results state.
+      await page.send("Page.navigate", { url: `${NEXT_URL}/glossary` });
+      await waitFor(
+        () =>
+          page
+            .evaluate(`document.body.innerText`)
+            .then(
+              (text) =>
+                text.includes("AI glossary") &&
+                text.includes("An LLM-based system that can use tools to complete tasks.") &&
+                text.includes("A function an AI model can call to perform a task.") &&
+                text.includes("3 terms"),
+            )
+            .catch(() => false),
+        20000,
+        "glossary real backend terms",
+      );
+      const glossaryTyped = await page.evaluate(`(() => {
+        const input = document.querySelector('input#glossary-search');
+        if (!input) return false;
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        setter.call(input, 'llm');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+      })()`);
+      assert.equal(glossaryTyped, true, "glossary search input available");
+      await waitFor(
+        () =>
+          page
+            .evaluate(`(() => {
+              const text = document.body.innerText;
+              return text.includes('A Large Language Model trained to understand and generate text.') &&
+                !text.includes('An LLM-based system that can use tools to complete tasks.') &&
+                text.includes('1 term');
+            })()`)
+            .catch(() => false),
+        10000,
+        "glossary search returns real backend results",
+      );
+      await page.evaluate(`(() => {
+        const input = document.querySelector('input#glossary-search');
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        setter.call(input, 'biology');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+      })()`);
+      await waitFor(
+        () =>
+          page
+            .evaluate(`document.body.innerText.includes('No results found') && document.body.innerText.includes('biology')`)
+            .catch(() => false),
+        10000,
+        "glossary no-results state",
+      );
+      await page.send("Emulation.setDeviceMetricsOverride", {
+        width: 320,
+        height: 780,
+        deviceScaleFactor: 1,
+        mobile: true,
+      });
+      await delay(300);
+      assert.equal(
+        await page.evaluate(`document.documentElement.scrollWidth > window.innerWidth`),
+        false,
+        "glossary no horizontal overflow at 320px",
       );
       await page.send("Emulation.clearDeviceMetricsOverride");
 

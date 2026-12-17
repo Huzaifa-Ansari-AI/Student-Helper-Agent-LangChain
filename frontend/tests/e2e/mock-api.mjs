@@ -207,6 +207,53 @@ export function createMockApi() {
       return;
     }
 
+    if (path === "/glossary" && req.method === "GET") {
+      const glossary = [
+        {
+          id: "agent",
+          term: "Agent",
+          aliases: ["ai agent", "agentic ai"],
+          definition: "An LLM-based system that can use tools to complete tasks.",
+          category: "AI",
+          example: null,
+          related_terms: ["tool", "llm"],
+        },
+        {
+          id: "tool",
+          term: "Tool",
+          aliases: ["function"],
+          definition: "A function an AI model can call to perform a task.",
+          category: "AI",
+          example: null,
+          related_terms: ["agent", "llm"],
+        },
+        {
+          id: "llm",
+          term: "LLM",
+          aliases: ["large language model"],
+          definition: "A Large Language Model trained to understand and generate text.",
+          category: "AI",
+          example: null,
+          related_terms: ["agent", "tool"],
+        },
+      ];
+      const query = (url.searchParams.get("q") ?? "").trim().toLowerCase();
+      const matches = query
+        ? glossary.filter((item) =>
+            [item.id, item.term, ...item.aliases].some((value) =>
+              value.toLowerCase().includes(query),
+            ),
+          )
+        : glossary;
+      send(res, 200, {
+        success: true,
+        message: `${matches.length} term(s) available.`,
+        data: matches,
+        error_code: null,
+      });
+      return;
+    }
+
     if (path === "/sessions" && req.method === "GET") {
       send(res, 200, state.sessions);
       return;
