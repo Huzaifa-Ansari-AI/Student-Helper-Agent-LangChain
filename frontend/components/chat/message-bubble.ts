@@ -46,7 +46,7 @@ export function MessageBubble({ message, status }: MessageBubbleProps) {
         "div",
         { className: cn("flex items-center gap-2 px-1 text-[11px] text-foreground-muted", isUser ? "justify-end" : "justify-start") },
         createElement("span", null, isUser ? "You" : "Assistant"),
-        timestamp ? createElement("span", { "aria-hidden": "true" }, "?") : null,
+        timestamp ? createElement("span", { "aria-hidden": "true" }, "\u00B7") : null,
         timestamp ? createElement("time", { dateTime: message.created_at }, timestamp) : null,
         status ? createElement("span", { className: "text-primary" }, status) : null,
       ),

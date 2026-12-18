@@ -117,7 +117,7 @@ export function Dialog({ open, onClose, title, description, children, footer, cl
             className:
               "inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--radius-input)] border border-border bg-surface text-foreground-muted hover:bg-surface-muted hover:text-foreground",
           },
-          "?",
+          "\u00D7",
         ),
       ),
       children ? createElement("div", { className: "mt-4 text-sm text-foreground" }, children) : null,

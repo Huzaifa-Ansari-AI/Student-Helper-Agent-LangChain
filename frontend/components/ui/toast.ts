@@ -54,7 +54,7 @@ export function Toast({ id, title, description, tone = "default", onDismiss, act
           "aria-label": "Dismiss notification",
           onClick: () => onDismiss(id),
           className: "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--radius-input)] text-foreground-muted hover:bg-surface-muted hover:text-foreground",
-        }, "?")
+        }, "\u00D7")
       : null,
   );
 }
