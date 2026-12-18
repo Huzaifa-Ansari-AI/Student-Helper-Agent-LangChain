@@ -4,6 +4,7 @@ import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { PreferencesProvider } from "../components/preferences/preferences-provider.ts";
 import {
   PlannerPageClient,
   PlannerView,
@@ -130,7 +131,9 @@ test("planner route renders the real page and client component", () => {
   const source = readFileSync(new URL("../app/planner/page.tsx", import.meta.url), "utf8");
   assert.match(source, /PlannerPageClient/);
   assert.doesNotMatch(source, /PagePlaceholder/);
-  const clientHtml = renderToStaticMarkup(createElement(PlannerPageClient));
+  const clientHtml = renderToStaticMarkup(
+    createElement(PreferencesProvider, null, createElement(PlannerPageClient)),
+  );
   assert.match(clientHtml, /Study planner/);
   assert.match(clientHtml, /No plan yet/);
 });
@@ -144,4 +147,6 @@ test("planner client calls the typed API with cancellation and supports copy", (
   assert.match(source, /controllerRef\.current\?\.abort\(\)/);
   assert.match(source, /navigator\.clipboard\.writeText\(planToText\(plan\)\)/);
   assert.match(source, /onRegenerate: \(\) => void generate\(\)/);
+  assert.match(source, /const \{ defaultStudyHours \} = usePreferences\(\)/);
+  assert.match(source, /hoursValue\.trim\(\) \? Number\(hoursValue\) : defaultStudyHours/);
 });

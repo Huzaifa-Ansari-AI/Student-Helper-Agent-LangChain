@@ -139,7 +139,7 @@ async function ready(page) {
 }
 
 test(
-  "browser smoke covers dashboard, schedule, glossary, planner, and chat flows",
+  "browser smoke covers dashboard, schedule, glossary, planner, settings, and chat flows",
   { timeout: 240_000 },
   async () => {
     assert.ok(
@@ -492,6 +492,130 @@ test(
       );
       await page.send("Emulation.clearDeviceMetricsOverride");
 
+      // FE-011 settings smoke: local preferences, confirmation, and no key fields.
+      await page.send("Page.navigate", { url: `${NEXT_URL}/settings` });
+      await waitFor(
+        () =>
+          page
+            .evaluate(
+              `document.body.innerText.includes('Settings') && Boolean(document.querySelector('#settings-show-tool-status')) && Boolean(document.querySelector('#settings-default-hours'))`,
+            )
+            .catch(() => false),
+        20000,
+        "settings form",
+      );
+      await waitFor(
+        () =>
+          page
+            .evaluate(
+              `Object.keys(document.querySelector('#settings-show-tool-status') ?? {}).some((key) => key.startsWith('__reactProps$'))`,
+            )
+            .catch(() => false),
+        20000,
+        "React hydration on settings form",
+      );
+      assert.equal(
+        await page.evaluate(
+          `Boolean(document.querySelector('input[type="password"]')) || document.body.innerText.toLowerCase().includes('api key')`,
+        ),
+        false,
+        "settings shows no API key fields",
+      );
+      assert.equal(await page.evaluate(clickWithText("Dark")), true, "settings dark theme control");
+      await waitFor(
+        () =>
+          page
+            .evaluate(
+              `window.localStorage.getItem('student-helper-theme') === 'dark' && document.documentElement.classList.contains('dark')`,
+            )
+            .catch(() => false),
+        10000,
+        "settings theme persists and applies",
+      );
+      assert.equal(
+        await page.evaluate(`(() => {
+          const checkbox = document.querySelector('#settings-show-tool-status');
+          if (!checkbox || checkbox.checked !== true) return false;
+          checkbox.click();
+          return true;
+        })()`),
+        true,
+        "settings tool status toggle",
+      );
+      await waitFor(
+        () =>
+          page
+            .evaluate(`window.localStorage.getItem('student-helper-show-tool-status') === 'false'`)
+            .catch(() => false),
+        10000,
+        "settings tool status persists",
+      );
+      await page.evaluate(`(() => {
+        const input = document.querySelector('#settings-default-hours');
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        setter.call(input, '3.5');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        return true;
+      })()`);
+      await waitFor(
+        () =>
+          page
+            .evaluate(`window.localStorage.getItem('student-helper-default-study-hours') === '3.5'`)
+            .catch(() => false),
+        10000,
+        "settings default hours persist",
+      );
+      await page.send("Page.navigate", { url: `${NEXT_URL}/settings` });
+      await waitFor(
+        () =>
+          page
+            .evaluate(
+              `document.querySelector('#settings-default-hours')?.value === '3.5' && document.querySelector('#settings-show-tool-status')?.checked === false`,
+            )
+            .catch(() => false),
+        20000,
+        "settings preferences survive reload",
+      );
+      assert.equal(
+        await page.evaluate(clickWithText("Reset local preferences")),
+        true,
+        "settings reset control",
+      );
+      await waitFor(
+        () =>
+          page.evaluate(`document.querySelector('[role="dialog"]')?.innerText.includes('Reset local preferences?') ?? false`).catch(() => false),
+        10000,
+        "settings reset confirmation",
+      );
+      assert.equal(
+        await page.evaluate(clickWithText("Reset preferences")),
+        true,
+        "settings confirm reset",
+      );
+      await waitFor(
+        () =>
+          page
+            .evaluate(
+              `window.localStorage.getItem('student-helper-show-tool-status') === null && window.localStorage.getItem('student-helper-default-study-hours') === null && window.localStorage.getItem('student-helper-theme') === 'system'`,
+            )
+            .catch(() => false),
+        10000,
+        "settings reset clears local preferences",
+      );
+      await page.send("Emulation.setDeviceMetricsOverride", {
+        width: 320,
+        height: 780,
+        deviceScaleFactor: 1,
+        mobile: true,
+      });
+      await delay(300);
+      assert.equal(
+        await page.evaluate(`document.documentElement.scrollWidth > window.innerWidth`),
+        false,
+        "settings no horizontal overflow at 320px",
+      );
+      await page.send("Emulation.clearDeviceMetricsOverride");
+
       await page.send("Page.navigate", { url: `${NEXT_URL}/chat` });
       await ready(page);
 
@@ -640,6 +764,43 @@ test(
       );
       assert.equal(switched.assistant.length, 1);
       assert.match(switched.assistant[0], /Second session answer\./);
+
+      // Session deletion requires confirmation and removes the saved session.
+      assert.equal(
+        await page.evaluate(clickWithLabel("Delete conversation Second session")),
+        true,
+        "session delete control",
+      );
+      await waitFor(
+        () =>
+          page
+            .evaluate(`document.querySelector('[role="dialog"]')?.innerText.includes('Delete this conversation?') ?? false`)
+            .catch(() => false),
+        10000,
+        "session delete confirmation",
+      );
+      assert.equal(
+        await page.evaluate(clickWithText("Delete conversation")),
+        true,
+        "confirm session deletion",
+      );
+      await waitFor(
+        () =>
+          page
+            .evaluate(SNAPSHOT)
+            .then((s) => s.sessions.every((text) => !/Second session/.test(text)))
+            .catch(() => false),
+        10000,
+        "deleted session disappears from the list",
+      );
+      const remainingSessions = await (
+        await fetch(`http://127.0.0.1:${API_PORT}/api/v1/sessions`)
+      ).json();
+      assert.equal(
+        remainingSessions.some((session) => session.title === "Second session"),
+        false,
+        "backend session deleted",
+      );
 
       // Basic responsive smoke: no horizontal overflow at 320px.
       await page.send("Emulation.setDeviceMetricsOverride", {

@@ -330,6 +330,18 @@ export function createMockApi() {
       send(res, 200, session);
       return;
     }
+    if (sessionMatch && req.method === "DELETE") {
+      const index = state.sessions.findIndex((item) => item.id === sessionMatch[1]);
+      if (index === -1) {
+        const error = envelope("NOT_FOUND", "Session not found.", 404);
+        send(res, error.status, error.body);
+        return;
+      }
+      state.sessions.splice(index, 1);
+      state.messages.delete(sessionMatch[1]);
+      send(res, 200, { deleted: true });
+      return;
+    }
 
     const messagesMatch = path.match(/^\/sessions\/([^/]+)\/messages$/);
     if (messagesMatch && req.method === "GET") {
