@@ -10,7 +10,7 @@
     "lint": "next lint",
     "check:encoding": "node scripts/check-encoding.mjs",
     "pretest": "node scripts/check-encoding.mjs",
-    "test:e2e": "npm run build && node --test tests/e2e/chat-smoke.test.mjs",
+    "test:e2e": "npm run build && node scripts/check-build-size.mjs && node --test --test-concurrency=1 tests/e2e/local-backend.test.mjs tests/e2e/chat-smoke.test.mjs",
     "test": "node --experimental-strip-types --test tests/navigation.test.mjs tests/theme.test.mjs tests/app-shell-contract.test.mjs tests/api-client.test.mjs tests/ui-components.test.mjs tests/chat-format.test.mjs tests/chat-components.test.mjs tests/chat-stream-ui.test.mjs tests/dashboard.test.mjs tests/schedule.test.mjs tests/glossary.test.mjs tests/planner.test.mjs tests/settings.test.mjs tests/encoding-guard.test.mjs"
   },
   "dependencies": {
