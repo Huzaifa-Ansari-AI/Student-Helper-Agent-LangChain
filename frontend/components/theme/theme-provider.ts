@@ -2,11 +2,13 @@
 
 import {
   createContext,
+  createElement,
   useCallback,
   useContext,
   useEffect,
   useMemo,
   useState,
+  type ReactNode,
 } from "react";
 
 import {
@@ -15,7 +17,7 @@ import {
   THEME_STORAGE_KEY,
   type ResolvedTheme,
   type ThemePreference,
-} from "@/lib/theme";
+} from "../../lib/theme.ts";
 
 interface ThemeContextValue {
   preference: ThemePreference;
@@ -49,7 +51,7 @@ function storePreference(value: ThemePreference): void {
   }
 }
 
-export function ThemeProvider({ children }: { children: React.ReactNode }) {
+export function ThemeProvider({ children }: { children: ReactNode }) {
   const [preference, setPreferenceState] = useState<ThemePreference>("system");
   const [systemDark, setSystemDark] = useState(false);
 
@@ -85,7 +87,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     [preference, resolvedTheme, setPreference],
   );
 
-  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
+  return createElement(ThemeContext.Provider, { value }, children);
 }
 
 export function useTheme(): ThemeContextValue {

@@ -1,10 +1,5 @@
-import { PagePlaceholder } from "@/components/layout/page-placeholder";
+import { SettingsPageClient } from "@/components/settings/settings-page";
 
 export default function SettingsPage() {
-  return (
-    <PagePlaceholder
-      title="Settings"
-      description="Workspace preferences and local settings will be implemented in FE-011."
-    />
-  );
+  return <SettingsPageClient />;
 }

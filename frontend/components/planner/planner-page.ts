@@ -15,6 +15,7 @@ import type {
   StudyPlanGenerateRequest,
   StudyTopicBreakdown,
 } from "../../types/api.ts";
+import { usePreferences } from "../preferences/preferences-provider.ts";
 import { Badge } from "../ui/badge.ts";
 import { Button } from "../ui/button.ts";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../ui/card.ts";
@@ -374,6 +375,7 @@ export function PlannerView({
 
 /** Client container: validates input and generates real plans from the backend. */
 export function PlannerPageClient() {
+  const { defaultStudyHours } = usePreferences();
   const [topicsText, setTopicsText] = useState("");
   const [hoursValue, setHoursValue] = useState("");
   const [hourMode, setHourMode] = useState<HourMode>("per-topic");
@@ -385,6 +387,10 @@ export function PlannerPageClient() {
   const controllerRef = useRef<AbortController | null>(null);
 
   useEffect(() => () => controllerRef.current?.abort(), []);
+
+  useEffect(() => {
+    setHoursValue((current) => (current === "" ? String(defaultStudyHours) : current));
+  }, [defaultStudyHours]);
 
   const generate = async () => {
     const nextErrors = validatePlannerInput(topicsText, hoursValue, hourMode);
@@ -403,7 +409,7 @@ export function PlannerPageClient() {
 
     try {
       const topics = parseTopics(topicsText);
-      const hours = hoursValue.trim() ? Number(hoursValue) : null;
+      const hours = hoursValue.trim() ? Number(hoursValue) : defaultStudyHours;
       const payload: StudyPlanGenerateRequest = {
         topics,
         ...(hourMode === "per-topic"

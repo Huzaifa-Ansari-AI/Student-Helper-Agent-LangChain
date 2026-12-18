@@ -20,7 +20,9 @@ import {
   type ToolStatusChip,
 } from "../../lib/chat/stream.ts";
 import { cn } from "../../lib/utils.ts";
+import { usePreferences } from "../preferences/preferences-provider.ts";
 import { Button } from "../ui/button.ts";
+import { Dialog } from "../ui/dialog.ts";
 import { EmptyState } from "../ui/empty-state.ts";
 import { ErrorState } from "../ui/error-state.ts";
 import { Skeleton } from "../ui/skeleton.ts";
@@ -101,12 +103,16 @@ export function ChatWorkspace() {
 
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   const [pendingScrollToBottom, setPendingScrollToBottom] = useState(false);
+  const [pendingDeleteSessionId, setPendingDeleteSessionId] = useState<string | null>(null);
+  const [deletingSession, setDeletingSession] = useState(false);
+  const [deleteSessionError, setDeleteSessionError] = useState<string | null>(null);
 
   const messagesRef = useRef<HTMLDivElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const activeSessionIdRef = useRef<string | null>(null);
   const streamAbortRef = useRef<AbortController | null>(null);
   const sendingRef = useRef(false);
+  const { showToolStatus } = usePreferences();
 
   useEffect(() => {
     activeSessionIdRef.current = activeSessionId;
@@ -218,6 +224,36 @@ export function ChatWorkspace() {
     setStreamStatus("idle");
     setToolChips([]);
     setActiveSessionId(sessionId);
+  }
+
+  async function handleDeleteSession() {
+    const sessionId = pendingDeleteSessionId;
+    if (!sessionId || deletingSession) return;
+    setDeletingSession(true);
+    setDeleteSessionError(null);
+    try {
+      await apiClient.deleteSession(sessionId);
+      setSessions((current) => current.filter((session) => session.id !== sessionId));
+      if (activeSessionIdRef.current === sessionId) {
+        streamAbortRef.current?.abort();
+        sendingRef.current = false;
+        setSending(false);
+        setActiveSessionId(null);
+        setMessages([]);
+        setMessagesState("ready");
+        setMessagesError(null);
+        setSendError(null);
+        setStreamStatus("idle");
+        setToolChips([]);
+        setLastFailedSend(null);
+        setLastFailedRegenerate(null);
+      }
+      setPendingDeleteSessionId(null);
+    } catch (error) {
+      setDeleteSessionError(toApiClientError(error).safeMessage);
+    } finally {
+      setDeletingSession(false);
+    }
   }
 
   async function handleCopyMessage(message: ChatMessageResponse) {
@@ -516,28 +552,44 @@ export function ChatWorkspace() {
                       "li",
                       { key: session.id },
                       createElement(
-                        "button",
-                        {
-                          type: "button",
-                          onClick: () => handleSelectSession(session.id),
-                          className: cn(
-                            "flex w-full min-w-0 flex-col items-start gap-1 rounded-[var(--radius-card)] border px-3 py-3 text-left transition-colors",
-                            active
-                              ? "border-primary/30 bg-primary/8"
-                              : "border-transparent bg-transparent hover:border-border hover:bg-surface-muted",
-                          ),
-                          "aria-current": active ? "true" : undefined,
-                        },
+                        "div",
+                        { className: "flex min-w-0 items-start gap-1" },
                         createElement(
-                          "div",
-                          { className: "flex w-full items-center justify-between gap-2" },
-                          createElement("span", { className: "truncate text-sm font-medium text-foreground" }, sessionDisplayTitle(session.title)),
-                          createElement("span", { className: "shrink-0 text-[11px] text-foreground-muted" }, formatSessionTime(session.updated_at)),
+                          "button",
+                          {
+                            type: "button",
+                            onClick: () => handleSelectSession(session.id),
+                            className: cn(
+                              "flex min-w-0 flex-1 flex-col items-start gap-1 rounded-[var(--radius-card)] border px-3 py-3 text-left transition-colors",
+                              active
+                                ? "border-primary/30 bg-primary/8"
+                                : "border-transparent bg-transparent hover:border-border hover:bg-surface-muted",
+                            ),
+                            "aria-current": active ? "true" : undefined,
+                          },
+                          createElement(
+                            "div",
+                            { className: "flex w-full items-center justify-between gap-2" },
+                            createElement("span", { className: "truncate text-sm font-medium text-foreground" }, sessionDisplayTitle(session.title)),
+                            createElement("span", { className: "shrink-0 text-[11px] text-foreground-muted" }, formatSessionTime(session.updated_at)),
+                          ),
+                          createElement(
+                            "span",
+                            { className: "w-full truncate text-xs text-foreground-muted" },
+                            session.last_message_preview ?? "No messages yet",
+                          ),
                         ),
                         createElement(
-                          "span",
-                          { className: "w-full truncate text-xs text-foreground-muted" },
-                          session.last_message_preview ?? "No messages yet",
+                          "button",
+                          {
+                            type: "button",
+                            onClick: () => setPendingDeleteSessionId(session.id),
+                            "aria-label": `Delete conversation ${sessionDisplayTitle(session.title)}`,
+                            title: "Delete conversation",
+                            className:
+                              "mt-3 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--radius-input)] border border-transparent text-foreground-muted hover:border-border hover:bg-surface-muted hover:text-danger focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
+                          },
+                          "×",
                         ),
                       ),
                     );
@@ -691,7 +743,7 @@ export function ChatWorkspace() {
             )
           : null,
       ),
-      sending && statusLabel
+      sending && statusLabel && showToolStatus
         ? createElement(
             "div",
             { className: "border-t border-border bg-background/60 px-4 py-3 sm:px-5" },
@@ -726,6 +778,43 @@ export function ChatWorkspace() {
         disabled: messagesState === "loading" || messagesState === "error",
         sending,
       }),
+      createElement(
+        Dialog,
+        {
+          open: pendingDeleteSessionId !== null,
+          onClose: () => {
+            if (!deletingSession) setPendingDeleteSessionId(null);
+          },
+          title: "Delete this conversation?",
+          description:
+            "This removes the saved session and its messages from the backend. It cannot be undone.",
+          footer: createElement(
+            "div",
+            { className: "flex flex-wrap justify-end gap-2" },
+            createElement(
+              Button,
+              {
+                variant: "secondary",
+                onClick: () => setPendingDeleteSessionId(null),
+                disabled: deletingSession,
+              },
+              "Cancel",
+            ),
+            createElement(
+              Button,
+              {
+                variant: "danger",
+                onClick: () => void handleDeleteSession(),
+                loading: deletingSession,
+              },
+              deletingSession ? "Deleting..." : "Delete conversation",
+            ),
+          ),
+        },
+        deleteSessionError
+          ? createElement("p", { role: "alert", className: "text-sm text-danger" }, deleteSessionError)
+          : null,
+      ),
     ),
   );
 }

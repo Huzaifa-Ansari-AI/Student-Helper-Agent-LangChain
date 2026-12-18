@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
 
 import { AppShell } from "@/components/layout/app-shell";
+import { PreferencesProvider } from "@/components/preferences/preferences-provider";
 import { ThemeProvider } from "@/components/theme/theme-provider";
 import "./globals.css";
 
@@ -33,7 +34,9 @@ export default function RootLayout({
         className={`${inter.variable} ${jetBrainsMono.variable} bg-background text-foreground antialiased`}
       >
         <ThemeProvider>
-          <AppShell>{children}</AppShell>
+          <PreferencesProvider>
+            <AppShell>{children}</AppShell>
+          </PreferencesProvider>
         </ThemeProvider>
       </body>
     </html>
