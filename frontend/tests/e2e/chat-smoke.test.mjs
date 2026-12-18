@@ -117,6 +117,95 @@ function stopPortListeners(port) {
   }
 }
 
+
+async function auditPageA11y(page, route) {
+  const issues = await page.evaluate(`(() => {
+    const issues = [];
+    const accessibleName = (el) => {
+      const ariaLabel = (el.getAttribute('aria-label') || '').trim();
+      if (ariaLabel) return ariaLabel;
+      const labelledBy = (el.getAttribute('aria-labelledby') || '').trim();
+      if (labelledBy) {
+        const text = labelledBy.split(/\s+/).map((id) => document.getElementById(id)?.textContent?.trim() || '').join(' ').trim();
+        if (text) return text;
+      }
+      const text = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+      if (text) return text;
+      const title = (el.getAttribute('title') || '').trim();
+      if (title) return title;
+      const alt = (el.getAttribute('alt') || '').trim();
+      if (alt) return alt;
+      if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') {
+        const id = el.id;
+        if (id) {
+          const label = document.querySelector('label[for="' + CSS.escape(id) + '"]');
+          const labelText = (label?.textContent || '').replace(/\s+/g, ' ').trim();
+          if (labelText) return labelText;
+        }
+        const placeholder = (el.getAttribute('placeholder') || '').trim();
+        if (placeholder) return placeholder;
+        const value = (el.getAttribute('value') || '').trim();
+        if (value) return value;
+      }
+      return '';
+    };
+    const visible = (el) => {
+      const style = window.getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden') return false;
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    };
+    if (!document.documentElement.getAttribute('lang')) issues.push('missing html[lang]');
+    if (document.querySelectorAll('main').length !== 1) issues.push('expected exactly one main landmark');
+    if (document.querySelectorAll('nav, [role="navigation"]').length < 1) issues.push('missing navigation landmark');
+    if (document.querySelectorAll('header, [role="banner"]').length < 1) issues.push('missing header/banner landmark');
+    const controls = [...document.querySelectorAll('a[href],button,input,select,textarea,[role="button"],[tabindex]')];
+    for (const el of controls) {
+      if (el.hasAttribute('disabled') || el.getAttribute('aria-hidden') === 'true') continue;
+      if (!visible(el)) continue;
+      if (el.tabIndex > 0) issues.push('tabindex>0:' + el.tagName.toLowerCase());
+      const name = accessibleName(el);
+      if (!name) issues.push('missing accessible name:' + el.tagName.toLowerCase() + (el.id ? '#' + el.id : ''));
+    }
+    for (const img of document.querySelectorAll('img')) {
+      if (!img.hasAttribute('alt')) issues.push('img missing alt');
+    }
+    return issues;
+  })()`);
+  assert.deepEqual(issues, [], `a11y issues on ${route}: ${JSON.stringify(issues)}`);
+}
+
+async function auditKeyboardReachable(page, route) {
+  const result = await page.evaluate(`(() => {
+    const visible = (el) => {
+      const style = window.getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden') return false;
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    };
+    const focusable = [...document.querySelectorAll('a[href],button,input,select,textarea,[tabindex]:not([tabindex="-1"])')]
+      .filter((el) => !el.hasAttribute('disabled') && el.getAttribute('aria-hidden') !== 'true' && visible(el));
+    const unreachable = [];
+    for (const el of focusable) {
+      el.focus();
+      if (document.activeElement !== el && !el.contains(document.activeElement)) {
+        unreachable.push((el.tagName.toLowerCase()) + (el.id ? '#' + el.id : '') + (el.getAttribute('aria-label') ? '[' + el.getAttribute('aria-label') + ']' : ''));
+      }
+    }
+    return { total: focusable.length, unreachable };
+  })()`);
+  assert.equal(result.unreachable.length, 0, `unreachable controls on ${route}: ${JSON.stringify(result.unreachable)}`);
+  assert.ok(result.total > 0, `expected focusable controls on ${route}`);
+}
+
+async function auditNoHorizontalOverflow(page, route, width = 320, height = 780) {
+  await page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width < 640 });
+  await delay(300);
+  const overflow = await page.evaluate(`(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth, overflow: document.documentElement.scrollWidth - window.innerWidth }))()`);
+  await page.send("Emulation.clearDeviceMetricsOverride");
+  assert.ok(overflow.overflow <= 1, `horizontal overflow on ${route} at ${width}px: ${JSON.stringify(overflow)}`);
+}
+
 async function ready(page) {
   await waitFor(
     () => page.evaluate(`Boolean(document.querySelector('textarea'))`),
@@ -205,19 +294,11 @@ test(
         true,
         "dashboard quick action links",
       );
-      await page.send("Emulation.setDeviceMetricsOverride", {
-        width: 320,
-        height: 780,
-        deviceScaleFactor: 1,
-        mobile: true,
-      });
-      await delay(300);
-      assert.equal(
-        await page.evaluate(`document.documentElement.scrollWidth > window.innerWidth`),
-        false,
-        "dashboard no horizontal overflow at 320px",
-      );
-      await page.send("Emulation.clearDeviceMetricsOverride");
+      await auditPageA11y(page, "/dashboard");
+      await auditKeyboardReachable(page, "/dashboard");
+      await auditNoHorizontalOverflow(page, "/dashboard", 320, 780);
+      await auditNoHorizontalOverflow(page, "/dashboard", 768, 1024);
+      await auditNoHorizontalOverflow(page, "/dashboard", 1280, 900);
 
       // FE-008 schedule smoke: real course data, search filter, unknown empty state.
       await page.send("Page.navigate", { url: `${NEXT_URL}/schedule` });
@@ -273,19 +354,11 @@ test(
         10000,
         "schedule unknown query empty state",
       );
-      await page.send("Emulation.setDeviceMetricsOverride", {
-        width: 320,
-        height: 780,
-        deviceScaleFactor: 1,
-        mobile: true,
-      });
-      await delay(300);
-      assert.equal(
-        await page.evaluate(`document.documentElement.scrollWidth > window.innerWidth`),
-        false,
-        "schedule no horizontal overflow at 320px",
-      );
-      await page.send("Emulation.clearDeviceMetricsOverride");
+      await auditPageA11y(page, "/schedule");
+      await auditKeyboardReachable(page, "/schedule");
+      await auditNoHorizontalOverflow(page, "/schedule", 320, 780);
+      await auditNoHorizontalOverflow(page, "/schedule", 768, 1024);
+      await auditNoHorizontalOverflow(page, "/schedule", 1280, 900);
 
       // FE-009 glossary smoke: real backend terms, debounced search, no-results state.
       await page.send("Page.navigate", { url: `${NEXT_URL}/glossary` });
@@ -343,19 +416,11 @@ test(
         10000,
         "glossary no-results state",
       );
-      await page.send("Emulation.setDeviceMetricsOverride", {
-        width: 320,
-        height: 780,
-        deviceScaleFactor: 1,
-        mobile: true,
-      });
-      await delay(300);
-      assert.equal(
-        await page.evaluate(`document.documentElement.scrollWidth > window.innerWidth`),
-        false,
-        "glossary no horizontal overflow at 320px",
-      );
-      await page.send("Emulation.clearDeviceMetricsOverride");
+      await auditPageA11y(page, "/glossary");
+      await auditKeyboardReachable(page, "/glossary");
+      await auditNoHorizontalOverflow(page, "/glossary", 320, 780);
+      await auditNoHorizontalOverflow(page, "/glossary", 768, 1024);
+      await auditNoHorizontalOverflow(page, "/glossary", 1280, 900);
 
       // FE-010 planner smoke: valid backend plan, inline validation, copy, regeneration.
       await page.send("Page.navigate", { url: `${NEXT_URL}/planner` });
@@ -478,19 +543,11 @@ test(
         10000,
         "planner inline validation",
       );
-      await page.send("Emulation.setDeviceMetricsOverride", {
-        width: 320,
-        height: 780,
-        deviceScaleFactor: 1,
-        mobile: true,
-      });
-      await delay(300);
-      assert.equal(
-        await page.evaluate(`document.documentElement.scrollWidth > window.innerWidth`),
-        false,
-        "planner no horizontal overflow at 320px",
-      );
-      await page.send("Emulation.clearDeviceMetricsOverride");
+      await auditPageA11y(page, "/planner");
+      await auditKeyboardReachable(page, "/planner");
+      await auditNoHorizontalOverflow(page, "/planner", 320, 780);
+      await auditNoHorizontalOverflow(page, "/planner", 768, 1024);
+      await auditNoHorizontalOverflow(page, "/planner", 1280, 900);
 
       // FE-011 settings smoke: local preferences, confirmation, and no key fields.
       await page.send("Page.navigate", { url: `${NEXT_URL}/settings` });
@@ -602,19 +659,11 @@ test(
         10000,
         "settings reset clears local preferences",
       );
-      await page.send("Emulation.setDeviceMetricsOverride", {
-        width: 320,
-        height: 780,
-        deviceScaleFactor: 1,
-        mobile: true,
-      });
-      await delay(300);
-      assert.equal(
-        await page.evaluate(`document.documentElement.scrollWidth > window.innerWidth`),
-        false,
-        "settings no horizontal overflow at 320px",
-      );
-      await page.send("Emulation.clearDeviceMetricsOverride");
+      await auditPageA11y(page, "/settings");
+      await auditKeyboardReachable(page, "/settings");
+      await auditNoHorizontalOverflow(page, "/settings", 320, 780);
+      await auditNoHorizontalOverflow(page, "/settings", 768, 1024);
+      await auditNoHorizontalOverflow(page, "/settings", 1280, 900);
 
       await page.send("Page.navigate", { url: `${NEXT_URL}/chat` });
       await ready(page);
@@ -802,19 +851,11 @@ test(
         "backend session deleted",
       );
 
-      // Basic responsive smoke: no horizontal overflow at 320px.
-      await page.send("Emulation.setDeviceMetricsOverride", {
-        width: 320,
-        height: 780,
-        deviceScaleFactor: 1,
-        mobile: true,
-      });
-      await delay(300);
-      const overflow = await page.evaluate(
-        `document.documentElement.scrollWidth > window.innerWidth`,
-      );
-      assert.equal(overflow, false, "no horizontal overflow at 320px");
-      await page.send("Emulation.clearDeviceMetricsOverride");
+      await auditPageA11y(page, "/chat");
+      await auditKeyboardReachable(page, "/chat");
+      await auditNoHorizontalOverflow(page, "/chat", 320, 780);
+      await auditNoHorizontalOverflow(page, "/chat", 768, 1024);
+      await auditNoHorizontalOverflow(page, "/chat", 1280, 900);
     } finally {
       browserCdp?.close();
       page?.close();
